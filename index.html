@@ -514,6 +514,214 @@ function cropBlob(ph, b, max = 640) {
   o.getContext('2d').drawImage(ph.c, sx, sy, sw, sh, 0, 0, o.width, o.height);
   return toJpeg(o);
 }
+function segmentPins(data, w, h, ch = 4) {
+  const N = w * h, R = new Float32Array(N), G = new Float32Array(N), B = new Float32Array(N);
+  for (let i = 0; i < N; i++) { R[i] = data[i * ch]; G[i] = data[i * ch + 1]; B[i] = data[i * ch + 2]; }
+  // box blur to suppress cork texture
+  const blur = (src, r) => {
+    const tmp = new Float32Array(N), out = new Float32Array(N);
+    for (let y = 0; y < h; y++) { let s = 0, row = y * w; for (let x = -r; x <= r; x++) s += src[row + Math.min(w - 1, Math.max(0, x))];
+      for (let x = 0; x < w; x++) { tmp[row + x] = s / (2 * r + 1); s += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)]; } }
+    for (let x = 0; x < w; x++) { let s = 0; for (let y = -r; y <= r; y++) s += tmp[Math.min(h - 1, Math.max(0, y)) * w + x];
+      for (let y = 0; y < h; y++) { out[y * w + x] = s / (2 * r + 1); s += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x]; } }
+    return out;
+  };
+  const r = Math.max(1, Math.round(Math.min(w, h) / 500));
+  const br = blur(R, r), bg = blur(G, r), bb = blur(B, r);
+  // background colour = most common blurred colour (coarse 3D histogram)
+  const Q = 16, hist = new Map();
+  for (let y = (h * .2) | 0; y < h * .8; y++) for (let x = (w * .2) | 0; x < w * .8; x++) { const i = y * w + x; const k = ((br[i] / Q) | 0) * 4096 + ((bg[i] / Q) | 0) * 64 + ((bb[i] / Q) | 0); hist.set(k, (hist.get(k) || 0) + 1); }
+  let best = 0, bk = 0; for (const [k, v] of hist) if (v > best) { best = v; bk = k; }
+  const c0 = [((bk / 4096) | 0) * Q + Q / 2, (((bk / 64) | 0) % 64) * Q + Q / 2, (bk % 64) * Q + Q / 2];
+  // refine: mean and spread of pixels near that colour
+  const dist = (i, c) => { const l = (br[i] + bg[i] + bb[i]) / 3, lc = (c[0] + c[1] + c[2]) / 3;
+    const cr = (br[i] - l) - (c[0] - lc), cg = (bg[i] - l) - (c[1] - lc), cb = (bb[i] - l) - (c[2] - lc);
+    return Math.sqrt(2.2 * (cr * cr + cg * cg + cb * cb) + 0.35 * (l - lc) ** 2); };
+  let m = [0, 0, 0], n = 0;
+  for (let y = (h * .2) | 0; y < h * .8; y++) for (let x = (w * .2) | 0; x < w * .8; x++) { const i = y * w + x; if (dist(i, c0) < 40) { m[0] += br[i]; m[1] += bg[i]; m[2] += bb[i]; n++; } }
+  const c = n ? m.map(v => v / n) : c0;
+  // local background colour on a coarse grid (handles shadows and uneven light)
+  const GX = 24, GY = 18, gs = [];
+  const cdist = (i, c) => { const l = (br[i] + bg[i] + bb[i]) / 3, lc = (c[0] + c[1] + c[2]) / 3;
+    const cr = (br[i] - l) - (c[0] - lc), cg = (bg[i] - l) - (c[1] - lc), cb = (bb[i] - l) - (c[2] - lc); return Math.sqrt(cr * cr + cg * cg + cb * cb) + 0.12 * Math.abs(l - lc); };
+  for (let gy = 0; gy < GY; gy++) for (let gx = 0; gx < GX; gx++) {
+    let s0 = 0, s1 = 0, s2 = 0, k = 0;
+    for (let y = (gy * h / GY) | 0; y < ((gy + 1) * h / GY) | 0; y++) for (let x = (gx * w / GX) | 0; x < ((gx + 1) * w / GX) | 0; x++) { const i = y * w + x; if (cdist(i, c) < 14) { s0 += br[i]; s1 += bg[i]; s2 += bb[i]; k++; } }
+    const cell = (((h / GY) * (w / GX)) | 0) || 1;
+    gs.push(k > cell * .15 ? [s0 / k, s1 / k, s2 / k] : null);
+  }
+  for (let pass = 0; pass < 30 && gs.some(v => !v); pass++) { const nx = gs.slice();
+    for (let gy = 0; gy < GY; gy++) for (let gx = 0; gx < GX; gx++) { const j = gy * GX + gx; if (gs[j]) continue; const nb = [];
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = gx + dx, Y = gy + dy; if (X >= 0 && X < GX && Y >= 0 && Y < GY && gs[Y * GX + X]) nb.push(gs[Y * GX + X]); }
+      if (nb.length) nx[j] = [0, 1, 2].map(t => nb.reduce((a, v) => a + v[t], 0) / nb.length); }
+    gs.splice(0, gs.length, ...nx); }
+  const loc = new Float32Array(N * 3);
+  for (let y = 0; y < h; y++) { const fy = Math.min(GY - 1.001, Math.max(0, y / h * GY - .5)), y0 = fy | 0, ty = fy - y0;
+    for (let x = 0; x < w; x++) { const fx = Math.min(GX - 1.001, Math.max(0, x / w * GX - .5)), x0 = fx | 0, tx = fx - x0;
+      const a = gs[y0 * GX + x0] || c, b = gs[y0 * GX + x0 + 1] || c, cc2 = gs[(y0 + 1) * GX + x0] || c, d = gs[(y0 + 1) * GX + x0 + 1] || c;
+      for (let t = 0; t < 3; t++) loc[(y * w + x) * 3 + t] = (a[t] * (1 - tx) + b[t] * tx) * (1 - ty) + (cc2[t] * (1 - tx) + d[t] * tx) * ty; } }
+  const ds = new Float32Array(N); const near = [];
+  for (let i = 0; i < N; i++) { ds[i] = dist(i, [loc[i * 3], loc[i * 3 + 1], loc[i * 3 + 2]]); if (ds[i] < 30) near.push(ds[i]); }
+  near.sort((a, b) => a - b); const med = near[(near.length * .5) | 0] || 8;
+  const T = Math.max(44, med * 4);
+  let fg = new Uint8Array(N); for (let i = 0; i < N; i++) fg[i] = ds[i] > T ? 1 : 0;
+  { // limited hysteresis: let pins grow a few pixels into weaker edges (thin outlines), without bleeding across the board
+    let q = []; for (let i = 0; i < N; i++) if (fg[i]) q.push(i);
+    const lo = T * .5, steps = Math.max(2, Math.round(Math.min(w, h) / 180));
+    for (let st = 0; st < steps && q.length; st++) { const nq = []; for (const i of q) { const x = i % w, y = (i / w) | 0;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) if (j >= 0 && !fg[j] && ds[j] > lo) { fg[j] = 1; nq.push(j); } } q = nq; } }
+  // morphology helpers (square structuring element, radius k)
+  const morph = (a, k, dil) => { const t = new Uint8Array(N), o = new Uint8Array(N);
+    for (let y = 0; y < h; y++) { let cnt = 0; const row = y * w;
+      for (let x = -k; x <= k; x++) if (x >= 0 && x < w) cnt += a[row + x];
+      for (let x = 0; x < w; x++) { const win = Math.min(w - 1, x + k) - Math.max(0, x - k) + 1; t[row + x] = dil ? cnt > 0 : cnt === win;
+        if (x + k + 1 < w) cnt += a[row + x + k + 1]; if (x - k >= 0) cnt -= a[row + x - k]; } }
+    for (let x = 0; x < w; x++) { let cnt = 0;
+      for (let y = -k; y <= k; y++) if (y >= 0 && y < h) cnt += t[y * w + x];
+      for (let y = 0; y < h; y++) { const win = Math.min(h - 1, y + k) - Math.max(0, y - k) + 1; o[y * w + x] = dil ? cnt > 0 : cnt === win;
+        if (y + k + 1 < h) cnt += t[(y + k + 1) * w + x]; if (y - k >= 0) cnt -= t[(y - k) * w + x]; } }
+    return o; };
+  const k1 = Math.max(1, Math.round(Math.min(w, h) / 400));
+  fg = morph(morph(fg, k1, false), k1, true);        // open: drop specks
+  fg = morph(morph(fg, k1, true), k1, false); // close: join pin parts
+  // background = connected areas of non-fg; the biggest one is the board. Holes inside pins become fg.
+  const lab = new Int32Array(N).fill(-1), stack = new Int32Array(N);
+  const comps = [];
+  const flood = (start, val, id) => { let sp = 0; stack[sp++] = start; lab[start] = id; const pts = [];
+    while (sp) { const i = stack[--sp]; pts.push(i); const x = i % w, y = (i / w) | 0;
+      if (x > 0 && lab[i - 1] < 0 && fg[i - 1] === val) { lab[i - 1] = id; stack[sp++] = i - 1; }
+      if (x < w - 1 && lab[i + 1] < 0 && fg[i + 1] === val) { lab[i + 1] = id; stack[sp++] = i + 1; }
+      if (y > 0 && lab[i - w] < 0 && fg[i - w] === val) { lab[i - w] = id; stack[sp++] = i - w; }
+      if (y < h - 1 && lab[i + w] < 0 && fg[i + w] === val) { lab[i + w] = id; stack[sp++] = i + w; } }
+    return pts; };
+  let bgId = -1, bgSize = 0; const bgComps = [];
+  for (let i = 0; i < N; i++) if (fg[i] === 0 && lab[i] < 0) { const pts = flood(i, 0, bgComps.length); bgComps.push(pts.length); if (pts.length > bgSize) { bgSize = pts.length; bgId = bgComps.length - 1; } }
+  // board extent = bbox of main background area
+  let bx0 = w, by0 = h, bx1 = 0, by1 = 0;
+  for (let i = 0; i < N; i++) if (lab[i] === bgId) { const x = i % w, y = (i / w) | 0; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+  { // tighter board extent: rows/columns that are mostly background colour
+    const rowF = new Float32Array(h), colF = new Float32Array(w);
+    for (let i = 0; i < N; i++) if (lab[i] === bgId) { rowF[(i / w) | 0]++; colF[i % w]++; }
+    const span = (f, len, other) => { let a = 0, b = len - 1; while (a < b && f[a] < other * .3) a++; while (b > a && f[b] < other * .3) b--; return [a, b]; };
+    [by0, by1] = span(rowF, h, w); [bx0, bx1] = span(colF, w, h);
+    const m = Math.round(Math.min(w, h) * .004);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (x < bx0 + m || x > bx1 - m || y < by0 + m || y > by1 - m) { const i = y * w + x; fg[i] = 0; lab[i] = bgId; }
+  }
+  const solid = new Uint8Array(N); for (let i = 0; i < N; i++) solid[i] = lab[i] === bgId ? 0 : 1; // fills holes
+  // components of foreground
+  const lab2 = new Int32Array(N).fill(-1);
+  const cc = (mask, labArr) => { const out = [];
+    for (let s = 0; s < N; s++) if (mask[s] && labArr[s] < 0) { let sp = 0; stack[sp++] = s; labArr[s] = out.length; const pts = [];
+      while (sp) { const i = stack[--sp]; pts.push(i); const x = i % w, y = (i / w) | 0;
+        const nb = [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1];
+        for (const j of nb) if (j >= 0 && mask[j] && labArr[j] < 0) { labArr[j] = out.length; stack[sp++] = j; } }
+      out.push(pts); }
+    return out; };
+  const boardArea = (bx1 - bx0 + 1) * (by1 - by0 + 1);
+  const inside = pts => { let x0 = w, y0 = h, x1 = 0, y1 = 0; for (const i of pts) { const x = i % w, y = (i / w) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return {x0, y0, x1, y1, area: pts.length}; };
+  let blobs = cc(solid, lab2).map(p => ({pts: p, ...inside(p)}))
+        .filter(b => b.area > boardArea * 0.0008)
+    .filter(b => { const bw = b.x1 - b.x0 + 1, bh = b.y1 - b.y0 + 1; return Math.max(bw / bh, bh / bw) < 4.5 && b.area / (bw * bh) > 0.18; }); // frame strips, wires
+  // split merged blobs: erode until they break apart, then grow seeds back inside the blob
+  const areas = blobs.map(b => b.area).sort((a, b) => a - b), medA = areas[(areas.length / 2) | 0] || 1;
+  const out = [];
+  for (const b of blobs) {
+    const fill = (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1);
+    const small = b.area < medA * 1.5, side = Math.min(b.x1 - b.x0, b.y1 - b.y0) + 1;   // pins of usual size are only split at a narrow neck
+    let mask = new Uint8Array(N); for (const i of b.pts) mask[i] = 1;
+    let seeds = null;
+    for (let k = 1; k <= 30; k++) {
+      const er = morph(mask, k * k1, false), l = new Int32Array(N).fill(-1);
+      const parts = cc(er, l).filter(p => p.length > b.area * 0.012);
+      if (small && k * k1 > side * .12) break;
+      if (parts.length >= 2) { seeds = parts; break; }
+      if (!parts.length) break;
+    }
+    if (!seeds) { out.push(b); continue; }
+    // grow: BFS from seeds within mask
+    const own = new Int32Array(N).fill(-1); let q = [];
+    seeds.forEach((p, s) => p.forEach(i => { own[i] = s; q.push(i); }));
+    while (q.length) { const nq = []; for (const i of q) { const x = i % w, y = (i / w) | 0;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) if (j >= 0 && mask[j] && own[j] < 0) { own[j] = own[i]; nq.push(j); } } q = nq; }
+    const groups = seeds.map(() => []); for (const i of b.pts) if (own[i] >= 0) groups[own[i]].push(i);
+    const big = groups.filter(g => g.length > b.area * 0.25);
+    if (big.length < 2) { out.push(b); continue; }
+    groups.forEach(g => g.length > boardArea * 0.0008 && out.push({pts: g, ...inside(g)}));
+  }
+  return {bgFrac: bgSize / N, boxes: out.map(b => [b.x0 / w, b.y0 / h, (b.x1 + 1) / w, (b.y1 + 1) / h]), board: [bx0 / w, by0 / h, (bx1 + 1) / w, (by1 + 1) / h], bg: c.map(Math.round), T};
+}
+// Finds pins by colour against the board/table, then lets the AI only name them (it is poor at giving positions).
+function findPins(ph) {
+  try {
+    const k = Math.min(1, 1000 / Math.max(ph.c.width, ph.c.height)), w = Math.max(1, Math.round(ph.c.width * k)), h = Math.max(1, Math.round(ph.c.height * k));
+    const d = document.createElement('canvas'); d.width = w; d.height = h; const x = d.getContext('2d', {willReadFrequently: true}); x.drawImage(ph.c, 0, 0, w, h);
+    const r = segmentPins(x.getImageData(0, 0, w, h).data, w, h, 4);
+    if (r.bgFrac < .2 || !r.boxes.length) return null;            // no plain background: let the AI find the pins
+    const bs = r.boxes.slice(), hs = bs.map(b => b[3] - b[1]).sort((a, b) => a - b), mh = hs[(hs.length / 2) | 0] || .1;
+    bs.sort((a, b) => (a[1] + a[3]) / 2 - (b[1] + b[3]) / 2);
+    const rows = []; for (const b of bs) { const cy = (b[1] + b[3]) / 2, row = rows.find(rw => Math.abs(rw.cy - cy) < mh * .5); if (row) row.items.push(b); else rows.push({cy, items: [b]}); }
+    return rows.flatMap(rw => rw.items.sort((a, b) => a[0] - b[0]));
+  } catch (e) { console.warn('findPins', e); return null; }
+}
+const TILE = 300, PER = 16;
+// Contact sheets: 4x4 numbered tiles, one candidate pin per tile.
+async function contactSheets(ph, boxes) {
+  const out = [];
+  for (let s = 0; s < boxes.length; s += PER) {
+    const part = boxes.slice(s, s + PER), cols = Math.min(4, part.length), rws = Math.ceil(part.length / 4);
+    const c = document.createElement('canvas'); c.width = cols * TILE; c.height = rws * TILE; const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    const maps = part.map((b0, j) => {
+      const b = padBox(b0, .04), sx = b[0] * ph.c.width, sy = b[1] * ph.c.height, sw = Math.max(1, (b[2] - b[0]) * ph.c.width), sh = Math.max(1, (b[3] - b[1]) * ph.c.height);
+      const k = Math.min((TILE - 8) / sw, (TILE - 8) / sh), dw = sw * k, dh = sh * k, tx = (j % 4) * TILE, ty = ((j / 4) | 0) * TILE, ox = tx + (TILE - dw) / 2, oy = ty + (TILE - dh) / 2;
+      x.drawImage(ph.c, sx, sy, sw, sh, ox, oy, dw, dh);
+      x.strokeStyle = '#999'; x.lineWidth = 2; x.strokeRect(tx + 1, ty + 1, TILE - 2, TILE - 2);
+      x.fillStyle = '#ffd400'; x.fillRect(tx + 2, ty + 2, 34, 26); x.fillStyle = '#000'; x.font = 'bold 20px sans-serif'; x.fillText(String(s + j + 1), tx + 6, ty + 22);
+      // tile percent -> photo fraction
+      return (tb) => { const fx = v => (tx + v / 100 * TILE - ox) / dw, fy = v => (ty + v / 100 * TILE - oy) / dh;
+        const a = [fx(tb[0]), fy(tb[1]), fx(tb[2]), fy(tb[3])].map(v => Math.min(1, Math.max(0, v)));
+        return [b[0] + a[0] * (b[2] - b[0]), b[1] + a[1] * (b[3] - b[1]), b[0] + a[2] * (b[2] - b[0]), b[1] + a[3] * (b[3] - b[1])]; };
+    });
+    out.push({blob: await toJpeg(c, .88), first: s, boxes: part, maps});
+  }
+  return out;
+}
+const tilePrompt = (n0, n1) => `You are an expert in Disney trading pins (Disney Parks, shopDisney, Hidden Mickey, limited editions, mystery boxes, event pins).
+The image is a contact sheet of numbered tiles (${n0} to ${n1}, number in the yellow label). Each tile was cut out of a photo of a pin collection and should show ONE pin.
+For every tile number: identify the pin as specifically as you can.
+If a tile shows no pin (only board, frame, wall, a hand or a sliver of a neighbouring pin), set "notPin": true.
+If a tile clearly holds two or more separate pins, list them in "split", each with its own fields and "box":[x0,y0,x1,y1] in PERCENT of that tile (0-100).
+Reply in JSON only: {"tiles":[{"n":${n0},${FIELDS},"notPin":false,"split":[]}]}`;
+// Returns [{...ai fields, box}] with final crop boxes (fractions of the photo).
+async function detectPins(ph, max = 120) {
+  const boxes = findPins(ph);
+  if (!boxes) {
+    const r = await ai(detectPrompt(), {images: [ph.send, ph.grid]});
+    return (Array.isArray(r?.pins) ? r.pins : []).slice(0, max).map(x => ({...x, box: locate(ph, x.box)}));
+  }
+  const pick = boxes.length > max ? boxes.filter(b => boxes.slice().sort((p, q) => (q[2] - q[0]) * (q[3] - q[1]) - (p[2] - p[0]) * (p[3] - p[1])).slice(0, max).includes(b)) : boxes;
+  const sheets = await contactSheets(ph, pick), res = new Array(sheets.length);
+  let next = 0, fatal = null;
+  const worker = async () => { while (next < sheets.length && !fatal) { const i = next++, sh = sheets[i];
+    try { res[i] = await ai(tilePrompt(sh.first + 1, sh.first + sh.boxes.length), {images: [sh.blob]}); }
+    catch (e) { if (['no_ds_key', 'ds_auth', 'ds_balance', 'network'].includes(e?.code)) fatal = e; res[i] = null; } } };
+  await Promise.all([worker(), worker(), worker()]);
+  if (fatal) throw fatal;
+  const out = [];
+  sheets.forEach((sh, i) => {
+    const tiles = Array.isArray(res[i]?.tiles) ? res[i].tiles : [];
+    sh.boxes.forEach((b, j) => {
+      const t = tiles.find(t => Number(t.n) === sh.first + j + 1) || {};
+      if (t.notPin === true) return;
+      const sp = (Array.isArray(t.split) ? t.split : []).filter(s => Array.isArray(s?.box) && s.box.length === 4 && s.box.every(v => isFinite(+v)));
+      if (sp.length > 1) sp.forEach(s => { const pb = sh.maps[j](s.box.map(Number)); out.push({...s, box: padBox(snapBox(ph, pb), .05)}); });
+      else out.push({...t, box: padBox(b, .04)});
+    });
+  });
+  return out;
+}
+Object.assign(window.PinBookDebug, {findPins, segmentPins, contactSheets});
 // Manual crop: drag the box to move it, drag a corner to resize. Resolves with fractions, or null if cancelled.
 function cropper(canvas, box) {
   return new Promise(async res => {
@@ -746,11 +954,10 @@ $('#addFile').addEventListener('change', async e => {
   out.innerHTML = `<div class="work">${L('正在识别照片里的每一枚 pin…（通常 20–60 秒）', 'Finding every pin in the photo… (usually 20–60 s)')}</div>`;
   try {
     const ph = await readPhoto(f);
-    const r = await ai(detectPrompt(), {images: [ph.send, ph.grid]});
-    const found = Array.isArray(r?.pins) ? r.pins : [];
+    const found = await detectPins(ph);
     if (!found.length) { out.innerHTML = `<p class="warn">${L('没有找到 pin，换个角度或光线再拍一张试试。', 'No pins found. Try another angle or better light.')}</p>`; return; }
     pending = [];
-    for (const x of found) { const box = locate(ph, x.box); pending.push({...clean(x), qty: 1, ph, box, blob: await cropBlob(ph, box), keep: true, sources: [], verified: null}); }
+    for (const x of found) { const box = x.box; pending.push({...clean(x), qty: 1, ph, box, blob: await cropBlob(ph, box), keep: true, sources: [], verified: null}); }
     pending.forEach(p => p.url = URL.createObjectURL(p.blob));
     drawPending();
     if ($('#webChk').checked) verifyAll = verifyEach(pending.slice());
@@ -883,12 +1090,9 @@ $('#chkFile').addEventListener('change', async e => {
   out.innerHTML = `<div class="work">${L('第 1 步：识别照片里的 pin…', 'Step 1: finding the pins in the photo…')}</div>`;
   try {
     const ph = await readPhoto(f);
-    const det = await ai(`You are an expert in Disney trading pins. ${TWO_IMAGES} Find every individual Disney pin in the photo (up to 8, largest/clearest first). For each give ${BOX}, and identify it.
-Reply in JSON only: {"pins":[{"box":[12,8,31,30],${FIELDS},"keywords":["6-10 distinctive search words in English and Chinese: characters, theme, series, colors, text on pin"]}]}`, {images: [ph.send, ph.grid]});
-    const found = (Array.isArray(det?.pins) ? det.pins : []).slice(0, 8);
-    if (!found.length) { out.innerHTML = `<p class="warn">${L('没认出 pin，靠近一点再拍。', 'No pins recognized. Get closer and try again.')}</p>`; return; }
+    const found = (await detectPins(ph, 8)).slice(0, 8);
     const items = [];
-    for (const x of found) { const c = clean(x); items.push({...c, keywords: arr(x.keywords), blob: await cropBlob(ph, locate(ph, x.box))}); }
+    for (const x of found) { const c = clean(x); items.push({...c, keywords: arr(x.keywords).length ? arr(x.keywords) : c.tags, blob: await cropBlob(ph, x.box)}); }
     items.forEach(it => it.url = URL.createObjectURL(it.blob));
     const draw = () => { const step = $('#chkStep')?.outerHTML || ''; out.innerHTML = step + items.map((it, i) => `<div class="det"><img src="${esc(it.url)}" alt=""><div>
       <b>${esc(nm(it))}</b><br><span class="muted">${esc([it.series, it.year, it.edition].filter(Boolean).join(' · '))}</span>
