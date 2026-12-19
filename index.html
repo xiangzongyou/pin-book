@@ -89,6 +89,7 @@ main{max-width:1000px;margin:0 auto;padding:16px}
 .pb.dup,.pb.low{background:light-dark(#ffe3e3,#4a1d20);color:var(--red2)}.pb.ok{color:var(--ok)}
 .pn{font-weight:800;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ps{color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hintbox{display:grid;gap:6px;margin:10px 0;padding:10px;border-radius:12px;background:var(--soft)}.hintbox textarea{width:100%;font:inherit;padding:8px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:inherit}
 .pe{width:100%;min-height:30px;margin-top:4px;border-radius:8px;background:var(--soft);font-size:12px;font-weight:800}
 .btnlike{display:inline-flex;align-items:center;min-height:44px;border-radius:999px;padding:0 18px;font-weight:800;cursor:pointer;background:var(--soft)}
 .crop{position:relative;width:fit-content;max-width:100%;margin:8px auto;overflow:hidden;border-radius:12px;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -777,7 +778,8 @@ const STAGES = [
   {key: 'any', where: 'anywhere on the web: shopDisney, Disney Parks Blog, WDW News Today, BoxLunch, Hot Topic, eBay, Mercari, Instagram, Reddit, fan blogs and stores in any country (also try Japanese and Chinese searches)', ok: u => /^https?:/i.test(String(u || '')), label: ''},
 ];
 const verifyPrompt = (p, st) => `You are an expert in Disney trading pins. ${p.hasImage ? 'The attached image shows one pin. ' : ''}Identify this exact pin by searching ${st.where}. Use BOTH keyword searches (characters, theme, set or series, year, any text printed on the pin, e.g. "Stitch Scrump slipper pin 2025")${p.hasImage ? ' AND an image search with the attached picture; only accept a listing whose photo shows the same artwork as the attached image' : ''}.
-A quick first guess is below. It is OFTEN WRONG: use it only as a search hint, never as the answer.
+${p.hint ? `The collector who owns this pin says: ${JSON.stringify(String(p.hint).slice(0, 400))}. Treat this as strong evidence: search for it first (it may give the exact name, the set or a link) and confirm it against a listing with the same artwork.
+` : ''}A quick first guess is below. It is OFTEN WRONG: use it only as a search hint, never as the answer.
 ${JSON.stringify({name: p.name, series: p.series, year: p.year, edition: p.edition, characters: p.characters, keywords: [...new Set([...(p.keywords || []), ...(p.tags || [])])].slice(0, 14), desc: p.desc})}
 ${st.hints?.length ? `Collectors usually pin a whole set together. Pins right next to this one on the same board were already identified as: ${JSON.stringify(st.hints)}. FIRST check whether this pin is another pin of that same set (look at the set's list on Disney Pins Blog first, then the pages above). If it is, use exactly the same "series" string. If it is clearly not part of that set, set "found": false.
 ` : ''}Find a page for this exact pin (same artwork, not just the same character).${st.key === 'dpb' ? ' A page that is not on disneypinsblog.com does not count.' : ''}
@@ -945,10 +947,11 @@ function openPin(id) {
     <p class="muted">${esc(p.desc || '')}</p>${p.verified ? `<p class="${p.verified.found === false ? 'warn' : 'good'}">${p.verified.found === false ? L('网上都没找到同款', 'Not found anywhere online') : L('已联网核对', 'Web-checked') + (p.verified.site ? `（${p.verified.site}）` : '')} ${esc(new Date(p.verified.at).toLocaleDateString())}</p><p class="muted">${esc(p.verified.summary || '')}</p>${srcHtml(p.verified.sources)}` : ''}
     <div class="f">${pinForm(p)}</div>
     <label class="tog"><input type="checkbox" id="f_trade" ${p.trade ? 'checked' : ''}> ${L('可以拿去交换', 'Available for trade')}</label>
+    <div class="hintbox"><label class="s" for="f_hint">${L('修改建议（写下你知道的正确信息，再点下面的按钮）', 'Correction (type what you know is right, then tap the button below)')}</label><textarea id="f_hint" rows="2" placeholder="${L('例如：Hidden Disney 2026 感恩节款的奇奇；或者正确的名字、系列、网址', 'e.g. Thanksgiving Chip from Hidden Disney 2026; or the right name, set or a link')}">${esc(p.hint || '')}</textarea><button class="y" id="pHint">${L('按我的建议重新核对', 'Re-check with my correction')}</button></div>
     <div id="vOut"></div>
     <div class="row"><button class="pri" id="pSave">${L('保存', 'Save')}</button>${aiOn() ? `<button class="y" id="pVer">${L('联网核对', 'Check on web')}</button>` : ''}<button id="pDel">${L('删除', 'Delete')}</button></div>`);
   $('#pSave').onclick = async () => {
-    try { await base.collection('pins').doc(id).update({...readForm(), trade: $('#f_trade').checked}); toast(L('已保存', 'Saved')); closeSheet(); } catch (e) { toast(why(e)); }
+    try { await base.collection('pins').doc(id).update({...readForm(), trade: $('#f_trade').checked, hint: $('#f_hint').value.trim()}); toast(L('已保存', 'Saved')); closeSheet(); } catch (e) { toast(why(e)); }
   };
   $('#pDel').onclick = () => {
     $('#vOut').innerHTML = `<p class="warn">${L('确定删除这枚 pin 和它的照片？删除后不能恢复。', 'Delete this pin and its photo? This can\'t be undone.')}</p><div class="row"><button class="pri" id="pDel2">${L('确定删除', 'Delete for good')}</button></div>`;
@@ -976,16 +979,24 @@ function openPin(id) {
     const src = await upload(await toJpeg(c, .85)); if (!src) return;
     recrop(c, [.05, .05, .95, .95], src);
   };
-  const vb = $('#pVer'); if (vb) vb.onclick = async () => {
+  const runCheck = async (vb, hint) => {
     vb.disabled = true; $('#vOut').innerHTML = `<div class="work">${L('正在联网查找这枚 pin…（约 20–60 秒）', 'Looking this pin up on the web… (about 20–60 s)')}</div>`;
     try {
       const blob = await getBlob(p.img);
-      const v = verifyPatch({...p, ...readForm()}, await webVerify({...p, ...readForm()}, blob, seriesHints(p, S.pins)));
-      await base.collection('pins').doc(id).update(v);
+      const q = {...p, ...readForm(), hint};
+      const v = verifyPatch(q, await webVerify(q, blob, seriesHints(p, S.pins)));
+      await base.collection('pins').doc(id).update({...v, hint: hint || ''});
       toast(v.verified.found ? L('已用网上查到的正式名称更新', 'Updated with the official name') : L('网上都没找到同款，名称没改', 'Not found online; name kept'), 3500);
       openPin(id); return;
     } catch (e) { $('#vOut').innerHTML = `<p class="warn">${esc(why(e))}</p>`; }
     vb.disabled = false;
+  };
+  const vb = $('#pVer'); if (vb) vb.onclick = () => runCheck(vb, p.hint || '');
+  $('#pHint').onclick = e => {
+    const h = $('#f_hint').value.trim();
+    if (!h) { toast(L('先在框里写下正确的信息', 'Type the correction first')); $('#f_hint').focus(); return; }
+    if (!aiOn()) return toast(why(err('no_ds_key')), 4000);
+    runCheck(e.currentTarget, h);
   };
 }
 
@@ -1049,6 +1060,7 @@ function editPending(i) {
     ${own ? `<p class="warn">${L('可能已收藏：', 'You may already own: ')}${esc(nm(own))}</p>` : ''}
     <div id="vOut">${p.busy ? `<div class="work">${L('联网核对中…', 'Checking on the web…')}</div>` : p.verified ? `<p class="muted">${esc(p.verified)}</p>${srcHtml(p.sources)}` : ''}</div>
     <div class="f">${pinForm(p)}</div>
+    <div class="hintbox"><label class="s" for="f_hint">${L('修改建议（写下你知道的正确信息，再点下面的按钮）', 'Correction (type what you know is right, then tap the button below)')}</label><textarea id="f_hint" rows="2" placeholder="${L('例如：Hidden Disney 2026 感恩节款的奇奇；或者正确的名字、系列、网址', 'e.g. Thanksgiving Chip from Hidden Disney 2026; or the right name, set or a link')}">${esc(p.hint || '')}</textarea><button class="y" id="eHint">${L('按我的建议重新核对', 'Re-check with my correction')}</button></div>
     <label class="tog"><input type="checkbox" id="eKeep" ${p.keep ? 'checked' : ''}> ${L('保存这一枚', 'Save this pin')}</label>
     <div class="row"><button class="pri" id="eOk">${L('完成', 'Done')}</button></div>`);
   const apply = () => applyPendingForm(p);
@@ -1060,6 +1072,7 @@ function editPending(i) {
     editPending(i);
   };
   const vb = $('#eVer'); if (vb) vb.onclick = () => { apply(); verifyPending(i, true); };
+  $('#eHint').onclick = () => { const h = $('#f_hint').value.trim(); if (!h) { toast(L('先在框里写下正确的信息', 'Type the correction first')); return; } apply(); p.hint = h; verifyPending(i, true); };
 }
 // Reads the open edit sheet into the pending pin; fields the user changed are locked against web check.
 const LOCKABLE = ['name', 'nameZh', 'series', 'year', 'edition', 'origin', 'tags'];
@@ -1068,7 +1081,7 @@ function applyPendingForm(p) {
   const f = readForm();
   p.locked = p.locked || {};
   for (const k of LOCKABLE) if (JSON.stringify(f[k]) !== JSON.stringify(k === 'tags' ? (p.tags || []) : (p[k] || ''))) p.locked[k] = 1;
-  Object.assign(p, f, {keep: $('#eKeep').checked});
+  Object.assign(p, f, {keep: $('#eKeep').checked, hint: $('#f_hint')?.value.trim() || p.hint || ''});
 }
 const sheetOpenFor = i => openPending === i && !$('#sheetBg').classList.contains('hide');
 async function verifyPending(i, mine) {
@@ -1108,7 +1121,7 @@ async function doSave() {
     try {
       if (p.ph && !srcIds.has(p.ph)) srcIds.set(p.ph, await upload(await toJpeg(p.ph.c, .85)));   // keep the original photo so the crop can be fixed later
       const id = await upload(p.blob);
-      await base.collection('pins').doc().set({name: p.name, nameZh: p.nameZh, characters: p.characters, series: p.series, year: p.year, edition: p.edition, origin: p.origin, tags: p.tags, desc: p.desc, qty: Number(p.qty) || 1, trade: false, notes: p.notes || '', img: id, src: srcIds.get(p.ph) || '', box: p.box || null, created: Date.now(), verified: p.verified ? {at: Date.now(), found: p.found !== false, sources: p.sources, summary: p.verified} : null});
+      await base.collection('pins').doc().set({hint: p.hint || '', name: p.name, nameZh: p.nameZh, characters: p.characters, series: p.series, year: p.year, edition: p.edition, origin: p.origin, tags: p.tags, desc: p.desc, qty: Number(p.qty) || 1, trade: false, notes: p.notes || '', img: id, src: srcIds.get(p.ph) || '', box: p.box || null, created: Date.now(), verified: p.verified ? {at: Date.now(), found: p.found !== false, sources: p.sources, summary: p.verified} : null});
       n++; p.saved = true;
     } catch (e) { toast(why(e)); break; }
   }
