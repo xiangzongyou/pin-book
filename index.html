@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Pin 收藏册</title>
+<meta name="theme-color" content="#d91f2b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pin 收藏册">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fffaf3,#141112);--card:light-dark(#ffffff,#1f1a1b);--ink:light-dark(#171313,#f5efe8);--mut:light-dark(#6b6159,#aaa098);--line:light-dark(#ecdfd0,#352e2f);--red:#d91f2b;--red2:light-dark(#b3141f,#ff5a63);--yel:#ffcc29;--ok:light-dark(#127a3c,#5fd18d);--soft:light-dark(#f6eee4,#29221f)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+h1,h2,h3{font-family:Fredoka,Nunito,"PingFang SC",sans-serif;line-height:1.1;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+input,select,textarea{font-size:16px;background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;width:100%}
+input:focus-visible,button:focus-visible,select:focus-visible,textarea:focus-visible,label:focus-within{outline:3px solid var(--yel);outline-offset:2px}
+button{min-height:44px;border:0;border-radius:999px;padding:0 18px;font-weight:800;cursor:pointer;background:var(--soft)}
+button.pri{background:var(--red);color:#fff}button.y{background:var(--yel);color:#171313}button:disabled{opacity:.5}
+a{color:var(--red2)}
+.muted{color:var(--mut);font-size:14px}.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.hbtns{position:absolute;right:14px;top:calc(14px + env(safe-area-inset-top));z-index:2;display:flex;gap:8px}
+.hbtns button{background:#fff;color:var(--red);min-height:40px;padding:0 14px;font-size:14px;border:2px solid #fff}
+#cfgBtn{width:40px;padding:0;display:grid;place-items:center}#cfgBtn svg{width:22px;height:22px}
+header{background:var(--red);color:#fff;padding:calc(18px + env(safe-area-inset-top)) 18px 20px;position:relative;overflow:hidden}
+header h1{font-size:clamp(32px,8vw,48px);font-weight:600;padding-right:110px}
+header p{margin:6px 0 0;font-weight:700;opacity:.95}
+header .ears{position:absolute;right:-18px;top:-10px;width:150px;opacity:.22}
+.stats{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+.stats span{background:rgba(0,0,0,.22);border-radius:999px;padding:4px 12px;font-weight:800;font-size:14px}
+.stats b{color:var(--yel)}.stats i{font-style:normal}
+#sync{background:rgba(255,255,255,.16)!important;cursor:pointer;border:0;color:#fff;min-height:0;font:inherit;font-weight:800;font-size:14px;padding:4px 12px}
+main{max-width:1000px;margin:0 auto;padding:16px}
+#gate{padding:14px;border-radius:14px;background:var(--soft);margin-bottom:14px}
+#gate button{margin-top:10px}
+
+.searchrow{display:flex;gap:8px;align-items:center}
+.searchrow input{flex:1}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:10px 0 4px;scrollbar-width:none}
+.chip{flex:none;min-height:36px;padding:0 14px;border-radius:999px;background:var(--soft);font-size:14px;font-weight:700}
+.chip.on{background:var(--ink);color:var(--bg)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px;margin-top:10px}
+.pin{background:var(--card);border:1.5px solid var(--line);border-radius:18px;padding:8px;text-align:left;display:flex;flex-direction:column;gap:6px;min-height:0;font-weight:400;position:relative}
+.pin img,.pin .ph{width:100%;aspect-ratio:1;object-fit:contain;border-radius:12px;background:var(--soft)}
+.pin .nm{font-weight:800;font-size:14px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pin .sr{font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{position:absolute;top:12px;font-size:12px;font-weight:800;border-radius:999px;padding:2px 8px}
+.badge.q{right:12px;background:var(--ink);color:var(--bg)}.badge.t{left:12px;background:var(--yel);color:#171313}
+.empty{grid-column:1/-1;padding:30px 10px;text-align:center;color:var(--mut)}
+
+.view h2{font-size:30px;margin:4px 0 6px}
+.big{display:flex;align-items:center;justify-content:center;gap:10px;min-height:120px;border:2.5px dashed var(--red);border-radius:22px;background:var(--card);color:var(--red2);font-weight:800;font-size:19px;cursor:pointer;margin:14px 0;text-align:center;padding:10px}
+.big svg{width:34px;height:34px}
+.tog{display:flex;gap:10px;align-items:center;font-weight:700;margin:6px 0}.tog input{width:22px;height:22px;flex:none}
+.work{background:var(--soft);border-radius:16px;padding:14px;margin:12px 0;font-weight:700}
+.det{display:grid;grid-template-columns:110px minmax(0,1fr);gap:12px;background:var(--card);border:1.5px solid var(--line);border-radius:18px;padding:12px;margin:12px 0}
+.det img{width:110px;height:110px;object-fit:contain;background:var(--soft);border-radius:12px}
+.det .f{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.det .f .w{grid-column:1/-1}
+.det label.s{font-size:12px;color:var(--mut);font-weight:700}
+.det input{padding:7px 10px;border-radius:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.warn{color:var(--red2);font-weight:800;font-size:14px}.good{color:var(--ok);font-weight:800}
+.src{font-size:13px}.src a{overflow-wrap:anywhere}
+@media(max-width:420px){.det{grid-template-columns:1fr}.det img{width:100%;height:auto;aspect-ratio:1}}
+
+#seriesForm{display:flex;gap:8px}#seriesForm input{flex:1}
+.ser{background:var(--card);border:1.5px solid var(--line);border-radius:20px;padding:14px;margin:14px 0}
+.ser h3{font-size:20px}
+.bar{height:12px;background:var(--soft);border-radius:99px;overflow:hidden;margin:8px 0}
+.bar i{display:block;height:100%;background:var(--red);border-radius:99px}
+.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;margin-top:10px}
+.slot{border-radius:14px;padding:6px;background:var(--soft);font-size:12px;font-weight:700;text-align:center;display:flex;flex-direction:column;gap:4px;align-items:center;min-height:0;line-height:1.2}
+.slot .ic{width:100%;aspect-ratio:1;border-radius:10px;display:grid;place-items:center;background:var(--card)}
+.slot img{width:100%;aspect-ratio:1;object-fit:contain;border-radius:10px;background:var(--card)}
+.slot.miss{color:var(--mut)}.slot.miss .ic svg{width:46%;opacity:.35}
+.slot.own{background:light-dark(#fff2c4,#3a3115)}
+.slot span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.wish{display:flex;gap:10px;align-items:center;background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:8px 12px;margin:8px 0}
+.wish div{flex:1}
+
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1.5px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding:6px 6px calc(6px + env(safe-area-inset-bottom));z-index:5}
+nav button{background:none;border-radius:14px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;font-weight:800;color:var(--mut);padding:4px 0;min-height:54px}
+nav button svg{width:24px;height:24px}
+nav button.on{color:var(--red2)}
+#sheetBg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9;display:flex;align-items:flex-end;justify-content:center}
+#sheet{background:var(--bg);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:24px 24px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom))}
+#sheet .top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+#sheet img.hero{width:100%;max-height:300px;object-fit:contain;background:var(--soft);border-radius:16px}
+#sheet .f{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+#sheet .f .w{grid-column:1/-1}
+#sheet label.s{font-size:12px;color:var(--mut);font-weight:700;display:block}
+#sheet details{background:var(--soft);border-radius:14px;padding:10px 14px;margin:10px 0}
+#sheet summary{font-weight:800;cursor:pointer}
+#sheet ol{padding-left:20px;margin:8px 0}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(86px + env(safe-area-inset-bottom));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-weight:800;z-index:10;max-width:90vw}
+</style>
+</head>
+<body>
+<header>
+  <svg class="ears" viewBox="0 0 120 100" aria-hidden="true"><circle cx="60" cy="62" r="34" fill="#000"/><circle cx="22" cy="24" r="22" fill="#000"/><circle cx="98" cy="24" r="22" fill="#000"/></svg>
+  <div class="hbtns"><button id="langBtn" aria-label="Switch language / 切换语言">EN</button><button id="cfgBtn" aria-label="设置 / Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
+  <h1 data-en="Pin Book">Pin 收藏册</h1>
+  <p data-en="Snap to add · search by text or photo · collection room">拍照录入 · 文字和图片搜索 · 收藏室图鉴</p>
+  <div class="stats"><span><i data-en="Owned">已收藏</i> <b id="stTotal">0</b></span><span><i data-en="For trade">可交换</i> <b id="stTrade">0</b></span><span><i data-en="Series">系列</i> <b id="stSeries">0</b></span><button id="sync" class="hide"></button></div>
+</header>
+<main>
+<div id="gate" class="hide"></div>
+
+<section id="v-pins" class="view">
+  <div class="searchrow"><input id="q" type="search" placeholder="搜索：米奇、史迪奇、圣诞、LE…" data-en-ph="Search: Mickey, Stitch, Christmas, LE…" aria-label="搜索收藏"><button id="tradeF" class="chip" aria-pressed="false" data-en="For trade">可交换</button></div>
+  <div id="tags" class="chips" aria-label="标签"></div>
+  <p id="count" class="muted"></p>
+  <div id="grid" class="grid"></div>
+</section>
+
+<section id="v-add" class="view hide">
+  <h2 data-en="Add by photo">拍照录入</h2>
+  <p class="muted" data-en="Lay a few pins flat and take one photo (even light, no glare). AI frames each pin, identifies its name and series, and tags it automatically in English and Chinese.">把几枚 pin 平铺拍一张（光线均匀、别反光）。AI 会把每一枚单独框出来，识别名字、系列，并自动打上中英文标签。</p>
+  <label class="big"><input id="addFile" type="file" accept="image/*" class="hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="4"/></svg><span data-en="Take or choose a photo">拍照或选择照片</span></label>
+  <label class="tog"><input type="checkbox" id="webChk"> <span data-en="Cross-check names and series on the web after detection (more accurate, adds 20–60 s per pin)">识别后自动联网核对名称和系列（更准，但每枚多等 20–60 秒）</span></label>
+  <div id="addOut"></div>
+  <div class="row"><button id="manualAdd" data-en="Add one manually">手动添加一枚</button></div>
+</section>
+
+<section id="v-check" class="view hide">
+  <h2 data-en="Do I have this one?">我有这枚吗？</h2>
+  <p class="muted" data-en="While trading, snap the other person's pins (one pin or a whole lanyard) and see right away which ones you already own.">交换时拍下对方的 pin（一枚或一整条挂绳都行），马上告诉你哪些已经收藏过。</p>
+  <label class="big"><input id="chkFile" type="file" accept="image/*" class="hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span data-en="Snap the pin to check">拍下要查的 pin</span></label>
+  <div id="chkOut"></div>
+</section>
+
+<section id="v-dex" class="view hide">
+  <h2 data-en="Collection room">收藏室</h2>
+  <p class="muted" data-en="Enter a series name. AI looks up every pin in that series on the web and matches it to your collection; pins you don't have yet show as grey empty slots.">输入一个系列名，AI 会联网查出这个系列的全部 pin，并和你的收藏对上号——没拿到的会显示成灰色空位。</p>
+  <form id="seriesForm"><input id="seriesQ" placeholder="如：2024 Hidden Mickey Stitch" data-en-ph="e.g. 2024 Hidden Mickey Stitch" aria-label="系列名"><button class="pri" data-en="Find">查找</button></form>
+  <div id="seriesOut"></div>
+  <div id="seriesList"></div>
+  <h3 style="font-size:22px;margin-top:22px" data-en="Wishlist">心愿单</h3>
+  <div id="wishList"></div>
+</section>
+</main>
+
+<nav>
+  <button data-tab="pins" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span data-en="Pins">收藏</span></button>
+  <button data-tab="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="4"/></svg><span data-en="Add">录入</span></button>
+  <button data-tab="check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span data-en="Check">识别</span></button>
+  <button data-tab="dex"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h6v15H4zM14 5h6v15h-6z"/><path d="M7 9h0M17 9h0" stroke-linecap="round" stroke-width="3"/></svg><span data-en="Room">收藏室</span></button>
+</nav>
+<div id="sheetBg" class="hide"><div id="sheet" role="dialog" aria-modal="true"></div></div>
+<div id="toast" class="hide" role="status"></div>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ls = {get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }, del: k => { try { localStorage.removeItem(k); } catch {} }};
+let LANG = ls.get('pinbook-lang', 'zh') === 'en' ? 'en' : 'zh';
+const L = (zh, en) => LANG === 'en' ? en : zh;
+const nm = p => (LANG === 'en' ? (p?.name || p?.nameZh) : (p?.nameZh || p?.name)) || L('未命名', 'Untitled');
+const S = {pins: [], series: [], wish: [], tab: 'pins', q: '', tag: '', trade: false, ready: false};
+const PIN_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="14" r="7"/><circle cx="5" cy="6" r="4"/><circle cx="19" cy="6" r="4"/></svg>';
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const clone = o => JSON.parse(JSON.stringify(o));
+class AppErr extends Error { constructor(code, detail) { super(code); this.code = code; this.detail = detail || ''; } }
+const err = (c, d) => new AppErr(c, d);
+
+/* ---------- settings ---------- */
+const CFG = Object.assign({dsKey: '', ghToken: '', owner: 'xiangzongyou', repo: 'pin-book-data', model: 'deepseek-flash'}, ls.get('pinbook-cfg', {}));
+const saveCfg = () => ls.set('pinbook-cfg', CFG);
+const aiOn = () => !!CFG.dsKey;
+
+let tt;
+const toast = (m, ms = 2800) => { const t = $('#toast'); t.textContent = m; t.classList.remove('hide'); clearTimeout(tt); tt = setTimeout(() => t.classList.add('hide'), ms); };
+const gate = (m, btn) => { const g = $('#gate'); if (!m) return g.classList.add('hide'); g.innerHTML = esc(m) + (btn ? `<br><button class="pri" data-opencfg>${L('打开设置', 'Open settings')}</button>` : ''); g.classList.remove('hide'); };
+$('#gate').addEventListener('click', e => { if (e.target.closest('[data-opencfg]')) openSettings(); });
+const WHY = {
+  zh: {no_ds_key: '还没有填 DeepSeek API key，请在右上角「设置」里填写。', ds_auth: 'DeepSeek key 无效，请在「设置」里检查。', ds_balance: 'DeepSeek 账户余额不足，请先充值。', rate_limited: '请求太频繁，请稍后再试。', invalid_json: 'AI 回复格式不对，请再试一次。', refused: 'AI 拒绝了这次请求。', empty_completion: 'AI 没有回答，请再试一次。', network: '网络连不上，请检查网络后再试。', no_gh: '还没有设置 GitHub 存储，请在「设置」里填写。', gh_auth: 'GitHub 令牌无效或没有权限，请在「设置」里检查。', gh_notfound: '找不到存储仓库，请在「设置」里检查仓库名。', conflict: '数据被另一台设备同时修改，请重试。', ds_http: 'DeepSeek 出错了', gh_http: 'GitHub 出错了'},
+  en: {no_ds_key: 'No DeepSeek API key yet. Add it in Settings (top right).', ds_auth: 'The DeepSeek key is invalid. Check it in Settings.', ds_balance: 'Your DeepSeek balance is too low. Top up first.', rate_limited: 'Too many requests. Try again later.', invalid_json: 'The AI reply was malformed. Please try again.', refused: 'The AI declined this request.', empty_completion: 'The AI gave no answer. Please try again.', network: 'No connection. Check your network and try again.', no_gh: 'GitHub storage is not set up. Fill it in under Settings.', gh_auth: 'The GitHub token is invalid or lacks access. Check Settings.', gh_notfound: 'Storage repository not found. Check the repository name in Settings.', conflict: 'Another device changed the data at the same time. Try again.', ds_http: 'DeepSeek error', gh_http: 'GitHub error'}};
+const why = e => { const m = WHY[LANG][e?.code]; return m ? m + (e.detail && /_http$/.test(e.code) ? '（' + e.detail + '）' : '') : (L('出错了：', 'Error: ') + (e?.code || e?.message || e)); };
+const norm = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const arr = v => Array.isArray(v) ? v.map(String).filter(Boolean) : String(v || '').split(/[,，、]/).map(s => s.trim()).filter(Boolean);
+const hay = p => norm([p.name, p.nameZh, p.series, p.year, p.edition, p.origin, (p.tags || []).join(' '), (p.characters || []).join(' '), p.desc, p.notes].join(' '));
+
+/* ---------- base64 helpers ---------- */
+const bytesB64 = b => { let x = ''; for (let i = 0; i < b.length; i += 0x8000) x += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(x); };
+const strB64 = s => bytesB64(new TextEncoder().encode(s));
+const blobB64 = async blob => bytesB64(new Uint8Array(await blob.arrayBuffer()));
+const b64Str = s => new TextDecoder().decode(Uint8Array.from(atob(String(s).replace(/\s/g, '')), c => c.charCodeAt(0)));
+
+/* ---------- GitHub storage ---------- */
+async function gh(path, {method = 'GET', body, accept} = {}) {
+  if (!CFG.ghToken || !CFG.owner || !CFG.repo) throw err('no_gh');
+  const url = `https://api.github.com/repos/${encodeURIComponent(CFG.owner)}/${encodeURIComponent(CFG.repo)}${path ? '/' + path : ''}`;
+  let r;
+  try { r = await fetch(url, {method, cache: 'no-store', headers: {Authorization: 'Bearer ' + CFG.ghToken, Accept: accept || 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? {'Content-Type': 'application/json'} : {})}, body: body ? JSON.stringify(body) : undefined}); }
+  catch { throw err('network'); }
+  if (r.ok) return r;
+  if (r.status === 401) throw err('gh_auth');
+  if (r.status === 403 || r.status === 429) throw err(r.headers.get('x-ratelimit-remaining') === '0' || r.status === 429 ? 'rate_limited' : 'gh_auth');
+  if (r.status === 404) throw err('gh_notfound');
+  if (r.status === 409 || r.status === 422) throw err('conflict', String(r.status));
+  throw err('gh_http', String(r.status));
+}
+let wq = Promise.resolve();
+const serial = fn => { const p = wq.then(fn); wq = p.catch(() => {}); return p; };
+
+const EMPTY = () => ({pins: {}, series: {}, wish: {}});
+const normData = d => { const o = EMPTY(); for (const k of Object.keys(o)) if (d && typeof d[k] === 'object' && !Array.isArray(d[k])) o[k] = d[k]; return o; };
+const repoKey = () => CFG.owner + '/' + CFG.repo;
+let cache = ls.get('pinbook-cache', null);
+if (cache && cache.repo !== repoKey()) cache = null;
+let R = cache ? normData(cache.data) : null, rsha = cache?.sha || null;
+let OPS = ls.get('pinbook-ops', []);
+if (!Array.isArray(OPS) || ls.get('pinbook-ops-repo', '') !== repoKey()) OPS = [];
+const persist = () => { ls.set('pinbook-cache', {repo: repoKey(), data: R, sha: rsha}); ls.set('pinbook-ops', OPS); ls.set('pinbook-ops-repo', repoKey()); };
+
+async function pull() {
+  let r;
+  try { r = await gh('contents/data.json'); }
+  catch (e) {
+    if (e.code !== 'gh_notfound') throw e;
+    await gh('');            // throws gh_notfound if the repository itself is missing
+    R = EMPTY(); rsha = null; persist(); return;
+  }
+  const m = await r.json();
+  const text = m.content && m.encoding === 'base64' ? b64Str(m.content) : await (await gh('git/blobs/' + m.sha, {accept: 'application/vnd.github.raw+json'})).text();
+  let d; try { d = JSON.parse(text || '{}'); } catch { d = {}; }
+  R = normData(d); rsha = m.sha; persist();
+}
+function applyOp(D, o) {
+  const c = D[o.c] || (D[o.c] = {});
+  if (o.t === 'set') c[o.id] = o.d;
+  else if (o.t === 'update') { if (c[o.id]) c[o.id] = {...c[o.id], ...o.d}; }
+  else delete c[o.id];
+}
+function publish() {
+  const D = clone(R || EMPTY()); OPS.forEach(o => applyOp(D, o));
+  const list = k => Object.entries(D[k] || {}).map(([id, v]) => ({...v, id}));
+  S.pins = list('pins'); S.series = list('series'); S.wish = list('wish');
+  render();
+}
+function setSync(state, e) {
+  const b = $('#sync'); b.classList.toggle('hide', state === 'ok' && !OPS.length);
+  b.dataset.state = state;
+  b.textContent = state === 'busy' ? L('同步中…', 'Syncing…') : state === 'err' ? (e?.code === 'network' ? L('离线 · 点此重试', 'Offline · tap to retry') : L('未同步 · 点此重试', 'Not synced · tap to retry')) : OPS.length ? L('待同步', 'Pending') : '';
+  b.title = state === 'err' ? why(e) : '';
+}
+$('#sync').addEventListener('click', () => { const b = $('#sync'); if (b.dataset.state === 'err') { if (b.title) toast(b.title, 4000); sync(); } });
+let syncing = null;
+function sync() {
+  if (syncing) return syncing;
+  syncing = (async () => {
+    let ok = false;
+    setSync('busy');
+    try {
+      if (!R) await pull();
+      let tries = 0;
+      while (OPS.length) {
+        const batch = OPS.slice(), next = clone(R);
+        batch.forEach(o => applyOp(next, o));
+        try {
+          const r = await serial(() => gh('contents/data.json', {method: 'PUT', body: {message: `Pin Book: ${batch.length} change${batch.length > 1 ? 's' : ''}`, content: strB64(JSON.stringify(next)), ...(rsha ? {sha: rsha} : {})}}));
+          const j = await r.json();
+          R = next; rsha = j.content?.sha || null; OPS.splice(0, batch.length); persist();
+        } catch (e) {
+          if ((e.code === 'conflict' || e.code === 'gh_notfound') && ++tries < 5) { await pull(); continue; }
+          throw e;
+        }
+      }
+      ok = true; setSync('ok');
+    } catch (e) { setSync('err', e); }
+    finally { syncing = null; publish(); if (ok && OPS.length) sync(); }
+    return ok;
+  })();
+  return syncing;
+}
+function op(o) { OPS.push(o); persist(); publish(); sync(); }
+const base = {collection: c => ({doc: (id = newId()) => ({id,
+  set: async d => op({c, id, t: 'set', d: clone(d)}),
+  update: async d => op({c, id, t: 'update', d: clone(d)}),
+  delete: async () => op({c, id, t: 'del'})})})};
+async function refresh() {
+  if (syncing || !CFG.ghToken || document.hidden) return;
+  try { await pull(); if (OPS.length) await sync(); else setSync('ok'); S.ready = true; publish(); } catch (e) { setSync('err', e); }
+}
+
+/* ---------- photos (stored as img/<id>.jpg in the same repository) ---------- */
+const IMGC = 'pinbook-img-v1', urls = {}, loading = {};
+const ckey = id => 'https://pinbook.invalid/' + encodeURIComponent(repoKey()) + '/' + encodeURIComponent(id);
+async function cachePut(id, blob) { try { const c = await caches.open(IMGC); await c.put(ckey(id), new Response(blob, {headers: {'Content-Type': 'image/jpeg'}})); } catch {} }
+async function getBlob(id) {
+  if (!id) return null;
+  try { const c = await caches.open(IMGC); const m = await c.match(ckey(id)); if (m) return await m.blob(); } catch {}
+  try { const r = await gh('contents/img/' + encodeURIComponent(id) + '.jpg', {accept: 'application/vnd.github.raw+json'}); const b = await r.blob(); cachePut(id, b); return b; } catch { return null; }
+}
+function imgURL(id) {
+  if (urls[id]) return Promise.resolve(urls[id]);
+  return loading[id] ||= getBlob(id).then(b => { delete loading[id]; return b ? (urls[id] = URL.createObjectURL(b)) : ''; });
+}
+const pic = (id, cls) => id ? `<img${cls ? ` class="${cls}"` : ''} data-img="${esc(id)}" alt="">` : '';
+function hydrate() { document.querySelectorAll('img[data-img]:not([src])').forEach(el => { const id = el.dataset.img; el.setAttribute('src', urls[id] || 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='); if (!urls[id]) imgURL(id).then(u => { if (u) el.src = u; }); }); }
+let hq = 0;
+new MutationObserver(() => { if (!hq) hq = requestAnimationFrame(() => { hq = 0; hydrate(); }); }).observe(document.body, {childList: true, subtree: true});
+async function upload(blob) {
+  if (!blob) return '';
+  const id = newId();
+  try {
+    const content = await blobB64(blob);
+    for (let i = 0; ; i++) {
+      try { await serial(() => gh('contents/img/' + id + '.jpg', {method: 'PUT', body: {message: 'Pin Book: add photo', content}})); break; }
+      catch (e) { if (e.code === 'conflict' && i < 3) { await new Promise(r => setTimeout(r, 800)); continue; } throw e; }
+    }
+    urls[id] = URL.createObjectURL(blob); cachePut(id, blob);
+    return id;
+  } catch (e) { toast(L('照片上传失败：', 'Photo upload failed: ') + why(e), 4000); return ''; }
+}
+function deletePhoto(id) {
+  if (!id) return;
+  serial(async () => { const m = await (await gh('contents/img/' + encodeURIComponent(id) + '.jpg')).json(); await gh('contents/img/' + encodeURIComponent(id) + '.jpg', {method: 'DELETE', body: {message: 'Pin Book: delete photo', sha: m.sha}}); }).catch(() => {});
+}
+
+/* ---------- DeepSeek ---------- */
+const DS_URL = 'https://api.deepseek.com/chat/completions';
+const toDataURL = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+function parseJSON(t) {
+  t = String(t || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  try { return JSON.parse(t); } catch {}
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch {} }
+  return null;
+}
+function dsSources(m) {
+  const out = [];
+  (m.annotations || []).forEach(a => a?.url_citation?.url && out.push({url: a.url_citation.url, title: a.url_citation.title}));
+  (m.server_tool_calls || []).forEach(s => (s.calls || []).forEach(c => { (c.sources || []).forEach(x => x?.url && out.push({url: x.url, title: x.title || x.site_name})); if (c.page?.url) out.push({url: c.page.url, title: c.page.title}); }));
+  return out;
+}
+const safeSources = s => { const seen = new Set(); return (Array.isArray(s) ? s : []).filter(x => /^https:\/\//.test(x?.url || '') && !seen.has(x.url) && seen.add(x.url)).slice(0, 6).map(x => ({title: String(x.title || x.url), url: String(x.url)})); };
+async function ai(prompt, opt = {}) {
+  if (!CFG.dsKey) throw err('no_ds_key');
+  const imgs = await Promise.all((opt.images || []).map(toDataURL));
+  const content = imgs.length ? [{type: 'text', text: prompt}, ...imgs.map(u => ({type: 'image_url', image_url: {url: u}}))] : prompt;
+  const body = {model: CFG.model || 'deepseek-flash', thinking: {type: 'disabled'}, max_tokens: 8000, stream: false,
+    messages: [{role: 'system', content: 'You are an expert assistant for Disney trading pin collectors. Always answer with exactly one valid JSON object and nothing else.'}, {role: 'user', content}]};
+  if (opt.webSearch) body.tools = [{type: 'deepseek_web_search'}]; else body.response_format = {type: 'json_object'};
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let r;
+    try { r = await fetch(DS_URL, {method: 'POST', headers: {Authorization: 'Bearer ' + CFG.dsKey, 'Content-Type': 'application/json'}, body: JSON.stringify(body)}); }
+    catch { throw err('network'); }
+    if (!r.ok) { const t = await r.text().catch(() => ''); let msg = ''; try { msg = JSON.parse(t).error?.message || ''; } catch {} throw err({401: 'ds_auth', 402: 'ds_balance', 429: 'rate_limited'}[r.status] || 'ds_http', r.status + (msg ? ' ' + msg.slice(0, 160) : '')); }
+    const j = await r.json(), ch = j.choices?.[0], m = ch?.message || {};
+    if (ch?.finish_reason === 'content_filter') throw err('refused');
+    const o = parseJSON(m.content);
+    if (o && typeof o === 'object') { if (opt.webSearch) o.sources = safeSources([...(Array.isArray(o.sources) ? o.sources : []), ...dsSources(m)]); return o; }
+    if (ch?.finish_reason === 'length') throw err('invalid_json');
+  }
+  throw err('invalid_json');
+}
+
+/* ---------- images ---------- */
+async function readPhoto(file) {
+  let src;
+  try { src = await createImageBitmap(file); }
+  catch { src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
+  const w = src.width, h = src.height, s = Math.min(1, 2400 / Math.max(w, h));
+  const c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  const sendScale = Math.min(1, 1568 / Math.max(c.width, c.height));
+  const d = document.createElement('canvas'); d.width = Math.round(c.width * sendScale); d.height = Math.round(c.height * sendScale);
+  d.getContext('2d').drawImage(c, 0, 0, d.width, d.height);
+  const send = await new Promise(r => d.toBlob(r, 'image/jpeg', .88));
+  return {c, send, sw: d.width, sh: d.height};
+}
+function cropBlob(ph, box, pad = .07, max = 640) {
+  let b = (Array.isArray(box) ? box : []).map(Number);
+  if (b.length !== 4 || !b.every(isFinite)) b = [0, 0, 1, 1];
+  const mx = Math.max(...b);
+  if (mx > 1000.5) b = [b[0] / ph.sw, b[1] / ph.sh, b[2] / ph.sw, b[3] / ph.sh];   // pixels of the sent image
+  else if (mx > 1.5) b = b.map(v => v / 1000);                                      // 0–1000 normalized
+  let [x0, y0, x1, y1] = b; if (x1 <= x0 || y1 <= y0) [x0, y0, x1, y1] = [0, 0, 1, 1];
+  const bw = x1 - x0, bh = y1 - y0;
+  x0 = Math.max(0, x0 - bw * pad); y0 = Math.max(0, y0 - bh * pad); x1 = Math.min(1, x1 + bw * pad); y1 = Math.min(1, y1 + bh * pad);
+  const sx = x0 * ph.c.width, sy = y0 * ph.c.height, sw = (x1 - x0) * ph.c.width, sh = (y1 - y0) * ph.c.height;
+  const k = Math.min(1, max / Math.max(sw, sh));
+  const o = document.createElement('canvas'); o.width = Math.max(1, Math.round(sw * k)); o.height = Math.max(1, Math.round(sh * k));
+  o.getContext('2d').drawImage(ph.c, sx, sy, sw, sh, 0, 0, o.width, o.height);
+  return new Promise(r => o.toBlob(r, 'image/jpeg', .88));
+}
+
+/* ---------- AI prompts ---------- */
+const FIELDS = '"name":"official English pin name if you know it, otherwise a precise descriptive English name","nameZh":"中文名","characters":["Stitch"],"series":"series/set name or empty","year":"release year or empty","edition":"e.g. LE 3000 / Limited Release / Open Edition / Hidden Mickey / Chaser / Mystery / unknown","origin":"WDW / Disneyland / DLP / Tokyo / Shanghai / Hong Kong / shopDisney / unknown","tags":["8-14 short search tags, BOTH Chinese and English, e.g. 史迪奇, Stitch, 圣诞, Christmas, 挂件, dangle, 限量, LE"],"desc":"one-sentence visual description: shape, main colors, any text printed on the pin, features like glitter, dangle, slider, pin-on-pin, spinner, light-up","confidence":0.0';
+const BOX = 'a bounding box "box":[x0,y0,x1,y1] in coordinates normalized to 0-1000 (0,0 = top-left corner of the image, 1000,1000 = bottom-right corner), tight around that pin';
+const detectPrompt = () => `You are an expert in Disney trading pins (Disney Parks, shopDisney, Hidden Mickey, limited editions, mystery boxes, event pins).
+The attached photo shows one or more Disney trading pins (on a board, lanyard, bag, cloth or table). Find EVERY individual pin (up to 30). Ignore backing cards, lanyards and non-pin objects.
+For each pin give ${BOX}, and identify it as specifically as you can.
+Reply in JSON only: {"pins":[{"box":[100,120,380,400],${FIELDS}}]}  — order pins left to right, top to bottom.`;
+
+const verifyPrompt = p => `You are an expert in Disney trading pins. ${p.hasImage ? 'The attached image is one pin. ' : ''}A first guess at it is:
+${JSON.stringify({name: p.name, nameZh: p.nameZh, series: p.series, year: p.year, edition: p.edition, desc: p.desc})}
+Search the web (pin databases such as PinPics, Disney Pins Blog, shopDisney, Disney Parks Blog, eBay listings) to confirm or correct the exact official pin name, series/set, release year, edition size and origin.
+Reply in JSON only: {${FIELDS},"summary":"${L('一两句中文说明：核对结果和把握程度', 'one or two English sentences: what you confirmed and how sure you are')}","sources":[{"title":"","url":"https://..."}]}`;
+
+async function webVerify(p, blob) {
+  if (blob) {
+    try { return await ai(verifyPrompt({...p, hasImage: true}), {webSearch: true, images: [blob]}); }
+    catch (e) { if (!['ds_http', 'invalid_json'].includes(e?.code)) throw e; }
+  }
+  return ai(verifyPrompt(p), {webSearch: true});
+}
+const clean = r => ({name: String(r.name || '').trim(), nameZh: String(r.nameZh || '').trim(), characters: arr(r.characters), series: String(r.series || ''), year: String(r.year || ''), edition: String(r.edition || ''), origin: String(r.origin || ''), tags: [...new Set(arr(r.tags))].slice(0, 20), desc: String(r.desc || ''), confidence: Number(r.confidence) || 0});
+const srcHtml = s => s?.length ? '<div class="src">' + L('来源：', 'Sources: ') + s.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>`).join(' · ') + '</div>' : '';
+
+function likelyOwned(p) {
+  const n = norm(p.name); if (!n) return null;
+  return S.pins.find(x => norm(x.name) === n || (p.nameZh && norm(x.nameZh) === norm(p.nameZh) && norm(x.series) === norm(p.series))) || null;
+}
+
+/* ---------- tabs ---------- */
+function setTab(t) {
+  if (!['pins', 'add', 'check', 'dex'].includes(t)) t = 'pins';
+  S.tab = t;
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('hide', v.id !== 'v-' + t));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t);
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
+addEventListener('hashchange', () => setTab(location.hash.slice(1)));
+
+/* ---------- render ---------- */
+function render() {
+  $('#stTotal').textContent = S.pins.reduce((a, p) => a + (Number(p.qty) || 1), 0);
+  $('#stTrade').textContent = S.pins.filter(p => p.trade).length;
+  $('#stSeries').textContent = S.series.length;
+  renderPins(); renderDex();
+}
+function renderPins() {
+  const cnt = {};
+  S.pins.forEach(p => (p.tags || []).forEach(t => cnt[t] = (cnt[t] || 0) + 1));
+  const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 24).map(x => x[0]);
+  if (S.tag && !top.includes(S.tag)) top.unshift(S.tag);
+  $('#tags').innerHTML = top.map(t => `<button class="chip${t === S.tag ? ' on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
+  const words = norm(S.q).split(' ').filter(Boolean);
+  const list = S.pins.filter(p => (!S.trade || p.trade) && (!S.tag || (p.tags || []).includes(S.tag)) && words.every(w => hay(p).includes(w)))
+    .sort((a, b) => (b.created || 0) - (a.created || 0));
+  $('#count').textContent = S.pins.length ? L(`显示 ${list.length} / ${S.pins.length} 款`, `Showing ${list.length} of ${S.pins.length}`) : '';
+  $('#grid').innerHTML = list.length ? list.map(p => `<button class="pin" data-pin="${esc(p.id)}">
+      ${p.img ? pic(p.img) : `<div class="ph"></div>`}
+      ${(Number(p.qty) || 1) > 1 ? `<span class="badge q">×${esc(p.qty)}</span>` : ''}${p.trade ? `<span class="badge t">${L('可换', 'Trade')}</span>` : ''}
+      <span class="nm">${esc(nm(p))}</span><span class="sr">${esc([p.series, p.year].filter(Boolean).join(' · ') || (LANG === 'en' ? p.nameZh : p.name) || '')}</span></button>`).join('')
+    : `<div class="empty">${S.pins.length ? L('没有符合的 pin', 'No matching pins') : (S.ready ? L('还没有收藏。去「录入」拍第一张照片吧。', 'No pins yet. Go to Add and take your first photo.') : '')}</div>`;
+}
+$('#q').addEventListener('input', e => { S.q = e.target.value; renderPins(); });
+$('#tradeF').addEventListener('click', e => { S.trade = !S.trade; e.currentTarget.classList.toggle('on', S.trade); e.currentTarget.setAttribute('aria-pressed', S.trade); renderPins(); });
+$('#tags').addEventListener('click', e => { const b = e.target.closest('[data-tag]'); if (!b) return; S.tag = S.tag === b.dataset.tag ? '' : b.dataset.tag; renderPins(); });
+$('#grid').addEventListener('click', e => { const b = e.target.closest('[data-pin]'); if (b) openPin(b.dataset.pin); });
+
+/* ---------- sheet ---------- */
+const sheet = (html) => { $('#sheet').innerHTML = html; $('#sheetBg').classList.remove('hide'); };
+const closeSheet = () => $('#sheetBg').classList.add('hide');
+$('#sheetBg').addEventListener('click', e => { if (e.target.id === 'sheetBg' || e.target.closest('[data-close]')) closeSheet(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
+const field = (k, label, v, wide) => `<div class="${wide ? 'w' : ''}"><label class="s" for="f_${k}">${label}</label><input id="f_${k}" value="${esc(v)}"></div>`;
+function pinForm(p) {
+  return field('nameZh', L('中文名', 'Chinese name'), p.nameZh) + field('name', L('英文名', 'English name'), p.name) + field('series', L('系列', 'Series'), p.series, 1) + field('year', L('年份', 'Year'), p.year) + field('edition', L('版本 / 限量', 'Edition / LE'), p.edition) + field('origin', L('来源（园区等）', 'Origin (park etc.)'), p.origin) + `<div><label class="s" for="f_qty">${L('数量', 'Quantity')}</label><input id="f_qty" type="number" min="1" value="${esc(p.qty || 1)}"></div>` + field('tags', L('标签（逗号分隔）', 'Tags (comma separated)'), (p.tags || []).join(', '), 1) + field('notes', L('备注', 'Notes'), p.notes, 1);
+}
+function readForm() {
+  const g = k => $('#f_' + k)?.value.trim() || '';
+  return {nameZh: g('nameZh'), name: g('name'), series: g('series'), year: g('year'), edition: g('edition'), origin: g('origin'), qty: Math.max(1, parseInt(g('qty')) || 1), tags: [...new Set(arr(g('tags')))], notes: g('notes')};
+}
+function openPin(id) {
+  const p = S.pins.find(x => x.id === id); if (!p) return;
+  sheet(`<div class="top"><h3>${esc(nm(p))}</h3><button data-close>${L('关闭', 'Close')}</button></div>
+    ${pic(p.img, 'hero')}
+    <p class="muted">${esc(p.desc || '')}</p>${p.verified ? `<p class="good">${L('已联网核对', 'Web-checked')} ${esc(new Date(p.verified.at).toLocaleDateString())}</p>${srcHtml(p.verified.sources)}` : ''}
+    <div class="f">${pinForm(p)}</div>
+    <label class="tog"><input type="checkbox" id="f_trade" ${p.trade ? 'checked' : ''}> ${L('可以拿去交换', 'Available for trade')}</label>
+    <div id="vOut"></div>
+    <div class="row"><button class="pri" id="pSave">${L('保存', 'Save')}</button>${aiOn() ? `<button class="y" id="pVer">${L('联网核对', 'Check on web')}</button>` : ''}<button id="pDel">${L('删除', 'Delete')}</button></div>`);
+  $('#pSave').onclick = async () => {
+    try { await base.collection('pins').doc(id).update({...readForm(), trade: $('#f_trade').checked}); toast(L('已保存', 'Saved')); closeSheet(); } catch (e) { toast(why(e)); }
+  };
+  $('#pDel').onclick = () => {
+    $('#vOut').innerHTML = `<p class="warn">${L('确定删除这枚 pin 和它的照片？删除后不能恢复。', 'Delete this pin and its photo? This can\'t be undone.')}</p><div class="row"><button class="pri" id="pDel2">${L('确定删除', 'Delete for good')}</button></div>`;
+    $('#pDel2').onclick = async () => {
+      try { await base.collection('pins').doc(id).delete(); deletePhoto(p.img); toast(L('已删除', 'Deleted')); closeSheet(); } catch (e) { toast(why(e)); }
+    };
+  };
+  const vb = $('#pVer'); if (vb) vb.onclick = async () => {
+    vb.disabled = true; $('#vOut').innerHTML = `<div class="work">${L('正在联网查找这枚 pin…（约 20–60 秒）', 'Looking this pin up on the web… (about 20–60 s)')}</div>`;
+    try {
+      const blob = await getBlob(p.img);
+      const r = await webVerify({...p, ...readForm()}, blob), c = clean(r), src = safeSources(r.sources);
+      $('#vOut').innerHTML = `<div class="work"><p>${esc(r.summary || '')}</p><p>${esc(LANG === 'en' ? c.name : c.nameZh)} / ${esc(LANG === 'en' ? c.nameZh : c.name)}<br>${esc([c.series, c.year, c.edition, c.origin].filter(Boolean).join(' · '))}</p>${srcHtml(src)}<div class="row"><button class="pri" id="vApply">${L('用这个结果更新', 'Update with this result')}</button></div></div>`;
+      $('#vApply').onclick = async () => {
+        const tags = [...new Set([...(p.tags || []), ...c.tags])];
+        try { await base.collection('pins').doc(id).update({name: c.name || p.name, nameZh: c.nameZh || p.nameZh, series: c.series || p.series, year: c.year || p.year, edition: c.edition || p.edition, origin: c.origin || p.origin, characters: c.characters.length ? c.characters : (p.characters || []), tags, verified: {at: Date.now(), sources: src, summary: String(r.summary || '')}}); toast(L('已更新', 'Updated')); closeSheet(); } catch (e) { toast(why(e)); }
+      };
+    } catch (e) { $('#vOut').innerHTML = `<p class="warn">${esc(why(e))}</p>`; }
+    vb.disabled = false;
+  };
+}
+
+/* ---------- add ---------- */
+let pending = [];
+$('#addFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const out = $('#addOut');
+  if (!aiOn()) { out.innerHTML = `<p class="warn">${esc(why(err('no_ds_key')))}</p>`; return; }
+  out.innerHTML = `<div class="work">${L('正在识别照片里的每一枚 pin…（通常 20–60 秒）', 'Finding every pin in the photo… (usually 20–60 s)')}</div>`;
+  try {
+    const ph = await readPhoto(f);
+    const r = await ai(detectPrompt(), {images: [ph.send]});
+    const found = Array.isArray(r?.pins) ? r.pins : [];
+    if (!found.length) { out.innerHTML = `<p class="warn">${L('没有找到 pin，换个角度或光线再拍一张试试。', 'No pins found. Try another angle or better light.')}</p>`; return; }
+    pending = [];
+    for (const x of found) pending.push({...clean(x), qty: 1, blob: await cropBlob(ph, x.box), keep: true, sources: [], verified: null});
+    pending.forEach(p => p.url = URL.createObjectURL(p.blob));
+    drawPending();
+    if ($('#webChk').checked) for (let i = 0; i < pending.length; i++) await verifyPending(i);
+  } catch (err) { out.innerHTML = `<p class="warn">${esc(why(err))}</p>`; }
+});
+function drawPending() {
+  const out = $('#addOut');
+  if (!pending.length) { out.innerHTML = ''; return; }
+  out.innerHTML = `<p class="good">${L(`找到 ${pending.length} 枚，检查一下名字和标签，再保存：`, `Found ${pending.length}. Check names and tags, then save:`)}</p>` + pending.map((p, i) => {
+    const own = likelyOwned(p);
+    return `<div class="det" data-i="${i}"><div><img src="${esc(p.url)}" alt=""><label class="tog"><input type="checkbox" data-k="keep" ${p.keep ? 'checked' : ''}> ${L('保存', 'Save')}</label></div>
+    <div>${own ? `<p class="warn">${L('可能已收藏：', 'You may already own: ')}${esc(nm(own))}</p>` : ''}
+    <div class="f">${[['nameZh', L('中文名', 'Chinese name')], ['name', L('英文名', 'English name')], ['series', L('系列', 'Series'), 1], ['year', L('年份', 'Year')], ['edition', L('版本', 'Edition')], ['tags', L('标签', 'Tags'), 1]].map(([k, l, w]) => `<div class="${w ? 'w' : ''}"><label class="s">${l}<input data-k="${k}" value="${esc(k === 'tags' ? p.tags.join(', ') : p[k])}"></label></div>`).join('')}</div>
+    <div class="row"><span class="muted">${L('把握', 'Confidence')} ${Math.round((p.confidence || 0) * 100)}%</span>${p.verified ? `<span class="good">${L('已联网核对', 'Web-checked')}</span>` : `<button class="y" data-ver="${i}">${L('联网核对', 'Check on web')}</button>`}</div>
+    <div class="vmsg">${p.verified ? `<p class="muted">${esc(p.verified)}</p>${srcHtml(p.sources)}` : ''}</div></div></div>`;
+  }).join('') + `<div class="row"><button class="pri" id="saveAll">${L('保存选中的 pin', 'Save selected pins')}</button><button id="clearAll">${L('放弃', 'Discard')}</button></div>`;
+  $('#saveAll').onclick = saveAll;
+  $('#clearAll').onclick = () => { pending = []; drawPending(); };
+}
+$('#addOut').addEventListener('input', e => {
+  const k = e.target.dataset.k, d = e.target.closest('[data-i]'); if (!k || !d) return;
+  const p = pending[+d.dataset.i]; if (!p) return;
+  if (k === 'keep') p.keep = e.target.checked; else if (k === 'tags') p.tags = arr(e.target.value); else p[k] = e.target.value;
+});
+$('#addOut').addEventListener('click', e => { const b = e.target.closest('[data-ver]'); if (b) verifyPending(+b.dataset.ver); });
+async function verifyPending(i) {
+  const p = pending[i]; if (!p) return;
+  const box = document.querySelector(`.det[data-i="${i}"] .vmsg`);
+  if (box) box.innerHTML = `<div class="work">${L('联网核对中…', 'Checking on the web…')}</div>`;
+  try {
+    const r = await webVerify(p, p.blob), c = clean(r);
+    Object.assign(p, {name: c.name || p.name, nameZh: c.nameZh || p.nameZh, series: c.series || p.series, year: c.year || p.year, edition: c.edition || p.edition, origin: c.origin || p.origin, tags: [...new Set([...p.tags, ...c.tags])], verified: String(r.summary || L('已核对', 'Checked')), sources: safeSources(r.sources)});
+    drawPending();
+  } catch (e) { if (box) box.innerHTML = `<p class="warn">${esc(why(e))}</p>`; }
+}
+async function saveAll() {
+  const keep = pending.filter(p => p.keep); if (!keep.length) return toast(L('没有选中的 pin', 'No pins selected'));
+  if (!CFG.ghToken) return toast(why(err('no_gh')), 4000);
+  const btn = $('#saveAll'); btn.disabled = true;
+  let n = 0;
+  for (const p of keep) {
+    btn.textContent = L(`保存中 ${n + 1}/${keep.length}…`, `Saving ${n + 1}/${keep.length}…`);
+    try {
+      const id = await upload(p.blob);
+      await base.collection('pins').doc().set({name: p.name, nameZh: p.nameZh, characters: p.characters, series: p.series, year: p.year, edition: p.edition, origin: p.origin, tags: p.tags, desc: p.desc, qty: Number(p.qty) || 1, trade: false, notes: '', img: id, created: Date.now(), verified: p.verified ? {at: Date.now(), sources: p.sources, summary: p.verified} : null});
+      n++;
+    } catch (e) { toast(why(e)); break; }
+  }
+  pending = pending.filter(p => !p.keep); drawPending();
+  toast(L(`已保存 ${n} 枚`, `Saved ${n} pin${n === 1 ? '' : 's'}`));
+  if (!pending.length) setTab('pins');
+}
+$('#manualAdd').addEventListener('click', () => {
+  sheet(`<div class="top"><h3>${L('手动添加', 'Add manually')}</h3><button data-close>${L('关闭', 'Close')}</button></div>
+    <label class="tog"><input type="file" id="mFile" accept="image/*"></label>
+    <div class="f">${pinForm({})}</div><div class="row"><button class="pri" id="mSave">${L('保存', 'Save')}</button></div>`);
+  $('#mSave').onclick = async () => {
+    const d = readForm(); if (!d.name && !d.nameZh) return toast(L('至少填一个名字', 'Enter at least one name'));
+    if (!CFG.ghToken) return toast(why(err('no_gh')), 4000);
+    $('#mSave').disabled = true;
+    try {
+      let id = ''; const f = $('#mFile').files[0];
+      if (f) { const ph = await readPhoto(f); id = await upload(await cropBlob(ph, [0, 0, 1, 1], 0)); }
+      await base.collection('pins').doc().set({...d, characters: [], desc: '', trade: false, img: id, created: Date.now(), verified: null});
+      toast(L('已添加', 'Added')); closeSheet();
+    } catch (e) { toast(why(e)); $('#mSave').disabled = false; }
+  };
+});
+
+/* ---------- check (do I own it?) ---------- */
+const lineOf = p => [p.id, p.name, p.nameZh, p.series, p.year, p.edition, (p.desc || '').slice(0, 90)].map(x => String(x || '').replace(/[|\n]/g, ' ')).join(' | ');
+function catalogFor(keys) {
+  let rows = S.pins;
+  const full = rows.map(lineOf).join('\n');
+  if (full.length < 60000) return full;
+  const ks = keys.map(norm).filter(k => k.length > 1);
+  rows = rows.map(p => { const h = hay(p); return [p, ks.reduce((a, k) => a + (h.includes(k) ? k.length : 0), 0)]; }).sort((a, b) => b[1] - a[1]).slice(0, 300).map(x => x[0]);
+  return rows.map(lineOf).join('\n');
+}
+$('#chkFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const out = $('#chkOut');
+  if (!aiOn()) { out.innerHTML = `<p class="warn">${esc(why(err('no_ds_key')))}</p>`; return; }
+  if (!S.pins.length) { out.innerHTML = `<p class="warn">${L('收藏里还没有 pin，先去「录入」。', 'Your collection is empty. Add some pins first.')}</p>`; return; }
+  out.innerHTML = `<div class="work">${L('第 1 步：识别照片里的 pin…', 'Step 1: finding the pins in the photo…')}</div>`;
+  try {
+    const ph = await readPhoto(f);
+    const det = await ai(`You are an expert in Disney trading pins. Find every individual Disney pin in the attached photo (up to 8, largest/clearest first). For each give ${BOX}, and identify it.
+Reply in JSON only: {"pins":[{"box":[100,120,380,400],${FIELDS},"keywords":["6-10 distinctive search words in English and Chinese: characters, theme, series, colors, text on pin"]}]}`, {images: [ph.send]});
+    const found = (Array.isArray(det?.pins) ? det.pins : []).slice(0, 8);
+    if (!found.length) { out.innerHTML = `<p class="warn">${L('没认出 pin，靠近一点再拍。', 'No pins recognized. Get closer and try again.')}</p>`; return; }
+    const items = [];
+    for (const x of found) { const c = clean(x); items.push({...c, keywords: arr(x.keywords), blob: await cropBlob(ph, x.box)}); }
+    items.forEach(it => it.url = URL.createObjectURL(it.blob));
+    const draw = () => { const step = $('#chkStep')?.outerHTML || ''; out.innerHTML = step + items.map((it, i) => `<div class="det"><img src="${esc(it.url)}" alt=""><div>
+      <b>${esc(nm(it))}</b><br><span class="muted">${esc([it.series, it.year, it.edition].filter(Boolean).join(' · '))}</span>
+      <div style="margin-top:8px">${it.state === 'own' ? `<p class="good">${L('已收藏 ✓ ', 'You own it ✓ ')}${esc(nm(it.match))}（×${esc(it.match.qty || 1)}）</p><p class="muted">${esc(it.note || '')}</p>${it.match.id ? `<button data-open="${esc(it.match.id)}">${L('查看我的这枚', 'View mine')}</button>` : ''}`
+        : it.state === 'maybe' ? `<p class="warn">${L('可能有相似款：', 'Similar pin you own: ')}${esc(nm(it.match))}</p><p class="muted">${esc(it.note || '')}</p><div class="row"><button data-open="${esc(it.match.id)}">${L('对比', 'Compare')}</button><button class="y" data-wish="${i}">${L('加入心愿单', 'Add to wishlist')}</button></div>`
+        : it.state === 'no' ? `<p class="warn">${L('还没有这枚', 'Not in your collection')}</p><p class="muted">${esc(it.note || '')}</p><div class="row"><button class="y" data-wish="${i}">${L('加入心愿单', 'Add to wishlist')}</button><button class="pri" data-take="${i}">${L('换到了，加入收藏', 'Got it! Add to collection')}</button></div>`
+        : `<div class="work">${L('比对中…', 'Comparing…')}</div>`}</div></div></div>`).join(''); };
+    draw();
+    out.onclick = async ev => {
+      const o = ev.target.closest('[data-open]'); if (o) return openPin(o.dataset.open);
+      const w = ev.target.closest('[data-wish]'); if (w) { const it = items[+w.dataset.wish]; await addWish(it); w.disabled = true; return; }
+      const t = ev.target.closest('[data-take]'); if (t) {
+        const it = items[+t.dataset.take]; t.disabled = true;
+        try { const id = await upload(it.blob); const ref = base.collection('pins').doc(); await ref.set({name: it.name, nameZh: it.nameZh, characters: it.characters, series: it.series, year: it.year, edition: it.edition, origin: it.origin, tags: it.tags, desc: it.desc, qty: 1, trade: false, notes: '', img: id, created: Date.now(), verified: null}); toast(L('已加入收藏', 'Added to collection')); it.state = 'own'; it.match = {id: ref.id, name: it.name, nameZh: it.nameZh, qty: 1}; it.note = L('刚刚加入', 'Just added'); draw(); } catch (err) { toast(why(err)); }
+      }
+    };
+    out.insertAdjacentHTML('afterbegin', `<div class="work" id="chkStep">${L('第 2 步：和你的收藏比对…', 'Step 2: comparing with your collection…')}</div>`);
+    const keys = items.flatMap(it => [...it.keywords, ...it.characters, it.name, it.nameZh, it.series]);
+    const m = await ai(`You are matching Disney trading pins seen in a photo against a collector's catalog.
+Pins seen (index: details):
+${items.map((it, i) => i + ': ' + JSON.stringify({name: it.name, nameZh: it.nameZh, series: it.series, year: it.year, edition: it.edition, desc: it.desc})).join('\n')}
+Catalog lines are "id | name | 中文名 | series | year | edition | description":
+${catalogFor(keys)}
+For each seen pin, list up to 4 catalog ids that could be the SAME pin (same design; a different pin of the same character is not a match), best first, with score 0-1.
+Reply in JSON only: {"results":[{"i":0,"candidates":[{"id":"...","score":0.9}]}]}`);
+    const res = Array.isArray(m?.results) ? m.results : [];
+    for (let i = 0; i < items.length; i++) {
+      $('#chkStep') && ($('#chkStep').textContent = L(`第 3 步：逐枚看图确认 ${i + 1}/${items.length}…`, `Step 3: confirming by image ${i + 1}/${items.length}…`));
+      const it = items[i];
+      const cands = ((res.find(r => Number(r.i) === i) || {}).candidates || []).map(c => ({...c, p: S.pins.find(p => p.id === String(c.id))})).filter(c => c.p && Number(c.score) >= .25).slice(0, 4);
+      if (!cands.length) { it.state = 'no'; it.note = L('收藏里没有找到同款。', 'No matching pin in your collection.'); draw(); continue; }
+      const blobs = [];
+      for (const c of cands) { const b = await getBlob(c.p.img); if (b) blobs.push([c, b]); }
+      if (!blobs.length) { const c = cands[0]; it.match = c.p; it.state = Number(c.score) >= .8 ? 'own' : 'maybe'; it.note = L('按名称比对（无法看图确认）。', 'Matched by name (could not confirm by image).'); draw(); continue; }
+      try {
+        const v = await ai(`Image 1 is a Disney trading pin photographed just now. Images 2 to ${blobs.length + 1} are pins from my collection, with these ids in order: ${JSON.stringify(blobs.map(([c]) => c.p.id))}.
+Is image 1 exactly the same pin as one of them? Same pin means the same design and artwork, not merely the same character; watch for color variants, LE vs open edition, chaser vs regular, different years.
+Reply in JSON only: {"match":"id or null","same":true,"score":0.0,"note":"${L('一句中文说明差别或相同之处', 'one short English sentence on what differs or matches')}"}`, {images: [it.blob, ...blobs.map(x => x[1])]});
+        const hit = S.pins.find(p => p.id === String(v?.match));
+        if (hit && v.same) { it.state = 'own'; it.match = hit; }
+        else if (hit) { it.state = 'maybe'; it.match = hit; }
+        else { it.state = 'no'; }
+        it.note = String(v?.note || '');
+      } catch (err) { it.state = 'maybe'; it.match = cands[0].p; it.note = L('看图确认失败：', 'Image check failed: ') + why(err); }
+      draw();
+    }
+    $('#chkStep')?.remove();
+  } catch (err) { out.innerHTML = `<p class="warn">${esc(why(err))}</p>`; }
+});
+
+/* ---------- wishlist ---------- */
+async function addWish(it) {
+  try { await base.collection('wish').doc().set({name: it.name || '', nameZh: it.nameZh || '', series: it.series || '', edition: it.edition || '', note: it.note || '', created: Date.now()}); toast(L('已加入心愿单', 'Added to wishlist')); } catch (e) { toast(why(e)); }
+}
+
+/* ---------- dex / collection room ---------- */
+$('#seriesForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const q = $('#seriesQ').value.trim(); if (!q) return;
+  const out = $('#seriesOut');
+  if (!aiOn()) { out.innerHTML = `<p class="warn">${esc(why(err('no_ds_key')))}</p>`; return; }
+  out.innerHTML = `<div class="work">${L('正在联网查找这个系列的完整清单…（约 30–90 秒）', 'Looking up the full checklist for this series… (about 30–90 s)')}</div>`;
+  try {
+    const r = await ai(`You are an expert in Disney trading pins. Find the COMPLETE list of pins in this Disney pin series or set: "${q.slice(0, 200)}".
+Search the web (PinPics, Disney Pins Blog, shopDisney, Disney Parks Blog, collector sites). Include chasers / completers / mystery variants if they are part of the set. At most 80 pins.
+Reply in JSON only: {"series":"official series name","year":"","pins":[{"name":"official English name","nameZh":"中文名","characters":["..."],"edition":"","note":"chaser / completer / etc or empty"}],"summary":"${L('一句中文说明', 'one English sentence')}","sources":[{"title":"","url":"https://..."}]}`, {webSearch: true});
+    const pins = (Array.isArray(r?.pins) ? r.pins : []).slice(0, 80).map(x => ({name: String(x.name || ''), nameZh: String(x.nameZh || ''), characters: arr(x.characters), edition: String(x.edition || ''), note: String(x.note || ''), pin: null}));
+    if (!pins.length) { out.innerHTML = `<p class="warn">${L('没找到这个系列的清单，换个更具体的名字试试（加年份、园区）。', 'No checklist found. Try a more specific name (add the year or park).')}</p>`; return; }
+    const ref = base.collection('series').doc();
+    const doc = {name: String(r.series || q), year: String(r.year || ''), query: q, summary: String(r.summary || ''), sources: safeSources(r.sources), items: pins, created: Date.now()};
+    await ref.set(doc);
+    out.innerHTML = `<div class="work">${L(`找到 ${pins.length} 枚，正在和你的收藏配对…`, `Found ${pins.length}. Matching with your collection…`)}</div>`;
+    $('#seriesQ').value = '';
+    await matchSeries(ref.id, doc);
+    out.innerHTML = '';
+  } catch (err) { out.innerHTML = `<p class="warn">${esc(why(err))}</p>`; }
+});
+async function matchSeries(id, doc) {
+  if (!S.pins.length) return;
+  const keys = [doc.name, ...doc.items.flatMap(x => [x.name, x.nameZh, ...(x.characters || [])])];
+  try {
+    const m = await ai(`Match a Disney pin series checklist against a collector's catalog.
+Series: ${doc.name} ${doc.year}
+Checklist (index: pin):
+${doc.items.map((x, i) => i + ': ' + [x.name, x.nameZh, x.edition, x.note].filter(Boolean).join(' / ')).join('\n')}
+Catalog lines "id | name | 中文名 | series | year | edition | description":
+${catalogFor(keys)}
+Return only confident matches where the catalog pin IS that exact checklist pin.
+Reply in JSON only: {"matches":[{"i":0,"id":"catalog id"}]}`);
+    const items = doc.items.map(x => ({...x}));
+    (Array.isArray(m?.matches) ? m.matches : []).forEach(x => { const i = Number(x.i); if (items[i] && S.pins.some(p => p.id === String(x.id))) items[i].pin = String(x.id); });
+    await base.collection('series').doc(id).update({items});
+  } catch (e) { toast(L('配对失败：', 'Matching failed: ') + why(e)); }
+}
+function renderDex() {
+  const byId = Object.fromEntries(S.pins.map(p => [p.id, p]));
+  $('#seriesList').innerHTML = S.series.slice().sort((a, b) => (b.created || 0) - (a.created || 0)).map(s => {
+    const items = s.items || [], own = items.filter(x => x.pin && byId[x.pin]).length, pct = items.length ? Math.round(own / items.length * 100) : 0;
+    return `<div class="ser"><h3>${esc(s.name)}</h3><div class="muted">${s.year ? esc(s.year) + ' · ' : ''}${L('已集', 'Collected')} ${own} / ${items.length}${pct === 100 ? L(' · 全套集齐！', ' · Complete set!') : ''}</div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <div class="slots">${items.map((x, i) => { const p = x.pin && byId[x.pin];
+        return `<button class="slot ${p ? 'own' : 'miss'}" data-s="${esc(s.id)}" data-i="${i}">${p && p.img ? pic(p.img) : `<div class="ic">${PIN_SVG}</div>`}<span>${esc(nm(x))}</span></button>`; }).join('')}</div>
+      ${srcHtml(s.sources)}
+      <div class="row"><button data-rematch="${esc(s.id)}">${L('重新配对', 'Re-match')}</button><button data-delser="${esc(s.id)}">${L('删除系列', 'Delete series')}</button></div></div>`;
+  }).join('') || `<p class="empty">${L('还没有系列。在上面输入一个系列名试试。', 'No series yet. Enter a series name above.')}</p>`;
+  $('#wishList').innerHTML = S.wish.slice().sort((a, b) => (b.created || 0) - (a.created || 0)).map(w => `<div class="wish"><div><b>${esc(nm(w))}</b><br><span class="muted">${esc([LANG === 'en' ? (w.name ? w.nameZh : '') : (w.nameZh ? w.name : ''), w.series, w.edition].filter(Boolean).join(' · '))}</span></div><button data-delwish="${esc(w.id)}">${L('移除', 'Remove')}</button></div>`).join('') || `<p class="muted">${L('心愿单是空的。在「识别」或收藏室的灰色空位里可以添加。', 'Your wishlist is empty. Add pins from Check or from grey slots in the collection room.')}</p>`;
+}
+$('#v-dex').addEventListener('click', async e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.delwish) { try { await base.collection('wish').doc(t.dataset.delwish).delete(); } catch (err) { toast(why(err)); } return; }
+  if (t.dataset.rematch) { const s = S.series.find(x => x.id === t.dataset.rematch); if (s) { t.disabled = true; t.textContent = L('配对中…', 'Matching…'); await matchSeries(s.id, s); toast(L('配对完成', 'Matching done')); } return; }
+  if (t.dataset.delser) { if (t.dataset.arm) { try { await base.collection('series').doc(t.dataset.delser).delete(); } catch (err) { toast(why(err)); } return; } t.textContent = L('再点一次确认删除', 'Tap again to delete'); t.dataset.arm = 1; return; }
+  if (t.dataset.s) openSlot(t.dataset.s, +t.dataset.i);
+});
+function openSlot(sid, i) {
+  const s = S.series.find(x => x.id === sid); if (!s) return;
+  const x = s.items[i], p = x.pin && S.pins.find(q => q.id === x.pin);
+  const setPin = async v => { const items = s.items.map((y, j) => j === i ? {...y, pin: v} : y); try { await base.collection('series').doc(sid).update({items}); closeSheet(); } catch (e) { toast(why(e)); } };
+  sheet(`<div class="top"><h3>${esc(nm(x))}</h3><button data-close>${L('关闭', 'Close')}</button></div>
+    <p class="muted">${esc([x.name, x.edition, x.note, s.name].filter(Boolean).join(' · '))}</p>
+    ${p ? `<p class="good">${L('已收藏：', 'Owned: ')}${esc(nm(p))}</p>${pic(p.img, 'hero')}<div class="row"><button id="sOpen">${L('查看这枚', 'View pin')}</button><button id="sUn">${L('取消关联', 'Unlink')}</button></div>`
+      : `<p class="warn">${L('还没有这一枚', 'You don\'t have this one yet')}</p><div class="row"><button class="y" id="sWish">${L('加入心愿单', 'Add to wishlist')}</button></div>
+         <p style="margin-top:14px"><b>${L('其实已经有了？从收藏里选：', 'Already have it? Pick it from your collection:')}</b></p><input id="sQ" type="search" placeholder="${L('搜索我的收藏', 'Search my collection')}"><div id="sList"></div>`}`);
+  if (p) { $('#sOpen').onclick = () => openPin(p.id); $('#sUn').onclick = () => setPin(null); return; }
+  $('#sWish').onclick = async () => { await addWish({...x, series: s.name}); closeSheet(); };
+  const list = () => { const w = norm($('#sQ').value).split(' ').filter(Boolean);
+    $('#sList').innerHTML = S.pins.filter(q => w.every(k => hay(q).includes(k))).slice(0, 30).map(q => `<div class="wish"><div><b>${esc(nm(q))}</b><br><span class="muted">${esc(q.series)}</span></div><button data-pick="${esc(q.id)}">${L('选这枚', 'Pick')}</button></div>`).join(''); };
+  $('#sQ').value = (LANG === 'en' ? x.characters?.[0] : x.nameZh) || x.characters?.[0] || ''; list();
+  $('#sQ').oninput = list;
+  $('#sList').onclick = ev => { const b = ev.target.closest('[data-pick]'); if (b) setPin(b.dataset.pick); };
+}
+
+/* ---------- settings sheet ---------- */
+function openSettings() {
+  sheet(`<div class="top"><h3>${L('设置', 'Settings')}</h3><button data-close>${L('关闭', 'Close')}</button></div>
+    <p class="muted">${L('这些信息只保存在这台设备的浏览器里，不会上传到别处。每台手机或电脑第一次打开时都要填一次。', 'These are saved only in this device\'s browser and sent nowhere else. Fill them in once on each phone or computer.')}</p>
+    <div class="f">
+      <div class="w"><label class="s" for="c_ds">DeepSeek API key</label><input id="c_ds" type="password" autocomplete="off" placeholder="sk-…" value="${esc(CFG.dsKey)}"></div>
+      <div class="w"><label class="s" for="c_gh">GitHub token</label><input id="c_gh" type="password" autocomplete="off" placeholder="github_pat_…" value="${esc(CFG.ghToken)}"></div>
+      <div><label class="s" for="c_owner">${L('GitHub 用户名', 'GitHub user')}</label><input id="c_owner" autocapitalize="off" value="${esc(CFG.owner)}"></div>
+      <div><label class="s" for="c_repo">${L('存储仓库（私有）', 'Storage repo (private)')}</label><input id="c_repo" autocapitalize="off" value="${esc(CFG.repo)}"></div>
+    </div>
+    <details><summary>${L('怎么获取 DeepSeek key？', 'How do I get a DeepSeek key?')}</summary><ol>
+      <li>${L('打开', 'Open')} <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a></li>
+      <li>${L('点「创建 API key」，复制以 sk- 开头的那串，粘贴到上面。', 'Create an API key, copy the string starting with sk-, and paste it above.')}</li>
+      <li>${L('账户里要有余额才能用。', 'Your account needs a balance for it to work.')}</li></ol></details>
+    <details><summary>${L('怎么获取 GitHub token？', 'How do I get a GitHub token?')}</summary><ol>
+      <li>${L('打开', 'Open')} <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a></li>
+      <li>${L('Token name 随便填，比如 pin-book；Expiration 选一个较长的期限。', 'Any name, e.g. pin-book; pick a long expiration.')}</li>
+      <li>${L('Repository access 选「Only select repositories」，只勾选', 'Repository access: "Only select repositories", and pick only')} <b>${esc(CFG.owner)}/${esc(CFG.repo)}</b></li>
+      <li>${L('Permissions → Repository permissions → Contents 选「Read and write」。', 'Permissions → Repository permissions → Contents: "Read and write".')}</li>
+      <li>${L('点 Generate token，复制以 github_pat_ 开头的那串，粘贴到上面。', 'Generate the token, copy the string starting with github_pat_, and paste it above.')}</li></ol></details>
+    <div id="cOut"></div>
+    <div class="row"><button class="pri" id="cSave">${L('保存并测试', 'Save and test')}</button><button id="cExport">${L('导出备份', 'Export backup')}</button></div>`);
+  $('#cSave').onclick = async () => {
+    const prevRepo = repoKey();
+    Object.assign(CFG, {dsKey: $('#c_ds').value.trim(), ghToken: $('#c_gh').value.trim(), owner: $('#c_owner').value.trim(), repo: $('#c_repo').value.trim()});
+    saveCfg();
+    if (repoKey() !== prevRepo) { R = null; rsha = null; OPS = []; persist(); }
+    const out = $('#cOut'), lines = [];
+    out.innerHTML = `<div class="work">${L('测试中…', 'Testing…')}</div>`;
+    if (CFG.ghToken) {
+      try { const r = await (await gh('')).json(); lines.push(r.permissions && !r.permissions.push ? `<p class="warn">GitHub: ${L('令牌只能读，不能写。请把 Contents 权限改成 Read and write。', 'The token can read but not write. Set Contents to Read and write.')}</p>` : `<p class="good">GitHub ✓ ${esc(r.full_name)}${r.private ? '' : L('（注意：这个仓库是公开的）', ' (note: this repository is public)')}</p>`); }
+      catch (e) { lines.push(`<p class="warn">GitHub: ${esc(why(e))}</p>`); }
+    } else lines.push(`<p class="warn">${esc(why(err('no_gh')))}</p>`);
+    if (CFG.dsKey) {
+      try { const r = await fetch('https://api.deepseek.com/models', {headers: {Authorization: 'Bearer ' + CFG.dsKey}}); lines.push(r.ok ? '<p class="good">DeepSeek ✓</p>' : `<p class="warn">DeepSeek: ${esc(why(err(r.status === 401 ? 'ds_auth' : 'ds_http', String(r.status))))}</p>`); }
+      catch { lines.push(`<p class="warn">DeepSeek: ${esc(why(err('network')))}</p>`); }
+    } else lines.push(`<p class="warn">${esc(why(err('no_ds_key')))}</p>`);
+    out.innerHTML = lines.join('');
+    boot();
+  };
+  $('#cExport').onclick = () => {
+    const D = clone(R || EMPTY()); OPS.forEach(o => applyOp(D, o));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(D, null, 1)], {type: 'application/json'}));
+    a.download = `pin-book-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+    toast(L('已导出（照片仍在 GitHub 仓库的 img 文件夹里）', 'Exported (photos stay in the img folder of the GitHub repo)'), 4000);
+  };
+}
+$('#cfgBtn').addEventListener('click', openSettings);
+
+/* ---------- language ---------- */
+function applyLang() {
+  document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-CN';
+  document.title = L('Pin 收藏册', 'Pin Book');
+  document.querySelectorAll('[data-en]').forEach(e => { if (e.dataset.zh == null) e.dataset.zh = e.textContent; e.textContent = LANG === 'en' ? e.dataset.en : e.dataset.zh; });
+  document.querySelectorAll('[data-en-ph]').forEach(e => { if (e.dataset.zhPh == null) e.dataset.zhPh = e.placeholder; e.placeholder = LANG === 'en' ? e.dataset.enPh : e.dataset.zhPh; });
+  $('#langBtn').textContent = LANG === 'en' ? '中文' : 'EN';
+}
+$('#langBtn').addEventListener('click', () => {
+  LANG = LANG === 'en' ? 'zh' : 'en';
+  ls.set('pinbook-lang', LANG);
+  applyLang(); closeSheet(); render(); drawPending(); boot(true);
+  setSync($('#sync').dataset.state || 'ok');
+});
+
+/* ---------- boot ---------- */
+async function boot(quiet) {
+  if (!CFG.ghToken) { gate(L('欢迎！先在「设置」里填上 DeepSeek key 和 GitHub 令牌，收藏才能保存到云端。', 'Welcome! Add your DeepSeek key and GitHub token in Settings so your collection can be saved to the cloud.'), true); S.ready = true; publish(); return; }
+  gate(CFG.dsKey ? '' : L('还没有 DeepSeek key：AI 识别暂不可用，仍可手动添加和文字搜索。', 'No DeepSeek key yet: AI recognition is off, but you can add manually and search by text.'), !CFG.dsKey);
+  if (quiet) return;
+  if (R) { S.ready = true; publish(); }
+  try { await pull(); S.ready = true; publish(); if (OPS.length) sync(); else setSync('ok'); }
+  catch (e) { setSync('err', e); S.ready = true; publish(); if (!R && e.code !== 'network') gate(why(e), true); }
+}
+applyLang();
+setTab(location.hash.slice(1) || 'pins');
+publish();
+boot();
+addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+setInterval(refresh, 90000);
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
