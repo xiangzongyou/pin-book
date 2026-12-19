@@ -55,6 +55,7 @@ main{max-width:1000px;margin:0 auto;padding:16px}
 .pin .sr{font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .badge{position:absolute;top:12px;font-size:12px;font-weight:800;border-radius:999px;padding:2px 8px}
 .badge.q{right:12px;background:var(--ink);color:var(--bg)}.badge.t{left:12px;background:var(--yel);color:#171313}
+.badge.u{left:12px;top:40px;background:light-dark(#ffe3e3,#4a1d20);color:var(--red2)}
 .empty{grid-column:1/-1;padding:30px 10px;text-align:center;color:var(--mut)}
 
 .view h2{font-size:30px;margin:4px 0 6px}
@@ -142,7 +143,7 @@ nav button.on{color:var(--red2)}
 <div id="gate" class="hide"></div>
 
 <section id="v-pins" class="view">
-  <div class="searchrow"><input id="q" type="search" placeholder="搜索：米奇、史迪奇、圣诞、LE…" data-en-ph="Search: Mickey, Stitch, Christmas, LE…" aria-label="搜索收藏"><button id="tradeF" class="chip" aria-pressed="false" data-en="For trade">可交换</button></div>
+  <div class="searchrow"><input id="q" type="search" placeholder="搜索：米奇、史迪奇、圣诞、LE…" data-en-ph="Search: Mickey, Stitch, Christmas, LE…" aria-label="搜索收藏"><button id="tradeF" class="chip" aria-pressed="false" data-en="For trade">可交换</button><button id="unvF" class="chip" aria-pressed="false" hidden></button></div>
   <div id="tags" class="chips" aria-label="标签"></div>
   <p id="count" class="muted"></p>
   <div id="bulk"></div>
@@ -193,7 +194,7 @@ const ls = {get: (k, d) => { try { const v = localStorage.getItem(k); return v =
 let LANG = ls.get('pinbook-lang', 'zh') === 'en' ? 'en' : 'zh';
 const L = (zh, en) => LANG === 'en' ? en : zh;
 const nm = p => (LANG === 'en' ? (p?.name || p?.nameZh) : (p?.nameZh || p?.name)) || L('未命名', 'Untitled');
-const S = {pins: [], series: [], wish: [], tab: 'pins', q: '', tag: '', trade: false, ready: false};
+const S = {pins: [], series: [], wish: [], tab: 'pins', q: '', tag: '', trade: false, unv: false, ready: false};
 const PIN_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="14" r="7"/><circle cx="5" cy="6" r="4"/><circle cx="19" cy="6" r="4"/></svg>';
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -839,19 +840,23 @@ function renderPins() {
   const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 24).map(x => x[0]);
   if (S.tag && !top.includes(S.tag)) top.unshift(S.tag);
   $('#tags').innerHTML = top.map(t => `<button class="chip${t === S.tag ? ' on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
+  const unv = S.pins.filter(p => !p.verified?.found).length, ub = $('#unvF');
+  if (!unv && S.unv) S.unv = false;
+  ub.hidden = !unv; ub.textContent = L(`未核对 ${unv}`, `Unchecked ${unv}`); ub.classList.toggle('on', S.unv); ub.setAttribute('aria-pressed', S.unv);
   const words = norm(S.q).split(' ').filter(Boolean);
-  const list = S.pins.filter(p => (!S.trade || p.trade) && (!S.tag || (p.tags || []).includes(S.tag)) && words.every(w => hay(p).includes(w)))
+  const list = S.pins.filter(p => (!S.trade || p.trade) && (!S.unv || !p.verified?.found) && (!S.tag || (p.tags || []).includes(S.tag)) && words.every(w => hay(p).includes(w)))
     .sort((a, b) => (b.created || 0) - (a.created || 0));
   renderBulk();
   $('#count').textContent = S.pins.length ? L(`显示 ${list.length} / ${S.pins.length} 款`, `Showing ${list.length} of ${S.pins.length}`) : '';
   $('#grid').innerHTML = list.length ? list.map(p => `<button class="pin" data-pin="${esc(p.id)}">
       ${p.img ? pic(p.img) : `<div class="ph"></div>`}
-      ${(Number(p.qty) || 1) > 1 ? `<span class="badge q">×${esc(p.qty)}</span>` : ''}${p.trade ? `<span class="badge t">${L('可换', 'Trade')}</span>` : ''}
+      ${(Number(p.qty) || 1) > 1 ? `<span class="badge q">×${esc(p.qty)}</span>` : ''}${p.trade ? `<span class="badge t">${L('可换', 'Trade')}</span>` : ''}${S.unv ? `<span class="badge u">${p.verified ? L('没找到', 'Not found') : L('未核对', 'Unchecked')}</span>` : ''}
       <span class="nm">${esc(nm(p))}</span><span class="sr">${esc([p.series, p.year].filter(Boolean).join(' · ') || (LANG === 'en' ? p.nameZh : p.name) || '')}</span></button>`).join('')
     : `<div class="empty">${S.pins.length ? L('没有符合的 pin', 'No matching pins') : (S.ready ? L('还没有收藏。去「录入」拍第一张照片吧。', 'No pins yet. Go to Add and take your first photo.') : '')}</div>`;
 }
 $('#q').addEventListener('input', e => { S.q = e.target.value; renderPins(); });
 $('#tradeF').addEventListener('click', e => { S.trade = !S.trade; e.currentTarget.classList.toggle('on', S.trade); e.currentTarget.setAttribute('aria-pressed', S.trade); renderPins(); });
+$('#unvF').addEventListener('click', () => { S.unv = !S.unv; renderPins(); });
 $('#tags').addEventListener('click', e => { const b = e.target.closest('[data-tag]'); if (!b) return; S.tag = S.tag === b.dataset.tag ? '' : b.dataset.tag; renderPins(); });
 $('#grid').addEventListener('click', e => { const b = e.target.closest('[data-pin]'); if (b) openPin(b.dataset.pin); });
 
