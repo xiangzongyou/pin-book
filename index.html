@@ -89,6 +89,7 @@ main{max-width:1000px;margin:0 auto;padding:16px}
 .pb.dup,.pb.low{background:light-dark(#ffe3e3,#4a1d20);color:var(--red2)}.pb.ok{color:var(--ok)}
 .pn{font-weight:800;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ps{color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pe{width:100%;min-height:30px;margin-top:4px;border-radius:8px;background:var(--soft);font-size:12px;font-weight:800}
 .btnlike{display:inline-flex;align-items:center;min-height:44px;border-radius:999px;padding:0 18px;font-weight:800;cursor:pointer;background:var(--soft)}
 .crop{position:relative;width:fit-content;max-width:100%;margin:8px auto;overflow:hidden;border-radius:12px;touch-action:none;user-select:none;-webkit-user-select:none}
 .crop img{display:block;max-width:100%;max-height:62vh;pointer-events:none}
@@ -778,7 +779,8 @@ const STAGES = [
 const verifyPrompt = (p, st) => `You are an expert in Disney trading pins. ${p.hasImage ? 'The attached image shows one pin. ' : ''}Identify this exact pin by searching ${st.where}. Use BOTH keyword searches (characters, theme, set or series, year, any text printed on the pin, e.g. "Stitch Scrump slipper pin 2025")${p.hasImage ? ' AND an image search with the attached picture; only accept a listing whose photo shows the same artwork as the attached image' : ''}.
 A quick first guess is below. It is OFTEN WRONG: use it only as a search hint, never as the answer.
 ${JSON.stringify({name: p.name, series: p.series, year: p.year, edition: p.edition, characters: p.characters, keywords: [...new Set([...(p.keywords || []), ...(p.tags || [])])].slice(0, 14), desc: p.desc})}
-Find a page for this exact pin (same artwork, not just the same character).${st.key === 'dpb' ? ' A page that is not on disneypinsblog.com does not count.' : ''}
+${st.hints?.length ? `Collectors usually pin a whole set together. Pins right next to this one on the same board were already identified as: ${JSON.stringify(st.hints)}. FIRST check whether this pin is another pin of that same set (look at the set's list on Disney Pins Blog first, then the pages above). If it is, use exactly the same "series" string. If it is clearly not part of that set, set "found": false.
+` : ''}Find a page for this exact pin (same artwork, not just the same character).${st.key === 'dpb' ? ' A page that is not on disneypinsblog.com does not count.' : ''}
 "name" must be the pin's own name exactly as that listing writes it, without the set name (the app appends setShort itself). Take series, year, edition and origin from the listings too. "nameZh" is a natural Chinese translation of that official name (keep terms like LE, Hidden Mickey, Chaser).
 If you cannot find this exact pin, set "found": false and give your best descriptive name instead.
 Reply in JSON only: {"found":true,"matchUrl":"https://... the page you matched",${FIELDS},"summary":"${L('一两句中文说明：在哪个网站找到、把握多大', 'one or two English sentences: which site you found it on and how sure you are')}","sources":[{"title":"","url":"https://..."}]}`;
@@ -791,16 +793,45 @@ function verifyPatch(p, r) {
   const pick = (k) => found ? (c[k] || p[k] || '') : (p[k] || c[k] || '');
   return {name: pick('name'), nameZh: pick('nameZh'), series: pick('series'), year: pick('year'), edition: pick('edition'), origin: pick('origin'),
     characters: c.characters.length && found ? c.characters : (p.characters || c.characters),
-    tags: [...new Set([...(p.tags || []), ...c.tags])].slice(0, 24),
+    tags: [...new Set([...(found && c.series ? [c.series] : []), ...(found && r.setShortZh ? [String(r.setShortZh).trim()] : []), ...(p.tags || []), ...c.tags])].filter(Boolean).slice(0, 26),
     verified: {at: Date.now(), found, site, sources: src, summary: String(r.summary || '') || (found ? L(`已在 ${site} 找到`, `Found on ${site}`) : L('网上都没找到同款', 'Not found anywhere online'))}};
 }
-async function webVerify(p, blob) {
+// Neighbours on the same photo that were already found online: collectors group sets, so their set is tried first.
+const foundOf = x => typeof x.verified === 'object' ? !!x.verified?.found : (!!x.verified && x.found !== false);
+const srcsOf = x => (typeof x.verified === 'object' ? x.verified?.sources : x.sources) || [];
+const ctr = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+function seriesHints(p, pool) {
+  const key = x => x.ph || x.src;
+  if (!p.box || !key(p)) return [];
+  const [px, py] = ctr(p.box), lim = 2.2 * Math.max(p.box[2] - p.box[0], p.box[3] - p.box[1]), out = [];
+  pool.filter(x => x !== p && x.id !== p.id && x.box && key(x) === key(p) && foundOf(x) && x.series)
+    .map(x => ({x, d: Math.hypot(ctr(x.box)[0] - px, ctr(x.box)[1] - py)})).filter(o => o.d < lim).sort((a, b) => a.d - b.d)
+    .forEach(({x}) => { if (!out.some(h => h.series === x.series)) out.push({series: x.series, neighbour: x.name, page: srcsOf(x)[0]?.url || ''}); });
+  return out.slice(0, 3);
+}
+// Board order (photo, then rows top to bottom, left to right) so neighbours are checked one after another.
+const boardOrder = list => list.slice().sort((a, b) => String(a.src || '').localeCompare(String(b.src || '')) || (a.box && b.box ? Math.round(ctr(a.box)[1] * 6) - Math.round(ctr(b.box)[1] * 6) || ctr(a.box)[0] - ctr(b.box)[0] : 0));
+// A hit outside Disney Pins Blog: look for the same pin or set there and take its naming.
+const dpbNamePrompt = (r, hasImage) => `You are an expert in Disney trading pins. ${hasImage ? 'The attached image shows one pin. ' : ''}It was identified on ${hostOf(r.matchUrl)} as ${JSON.stringify({name: r.name, series: r.series, year: r.year, page: r.matchUrl})}.
+Search ONLY Disney Pins Blog (put site:disneypinsblog.com in every search) for the article about this pin or its set${hasImage ? ' and check that it shows the same artwork' : ''}. If Disney Pins Blog covers it, give the pin's name and the set exactly as Disney Pins Blog writes them; "matchUrl" is that disneypinsblog.com article. If it does not, set "found": false.
+Reply in JSON only: {"found":true,"matchUrl":"https://www.disneypinsblog.com/...",${FIELDS},"summary":"${L('一两句中文说明', 'one or two English sentences')}","sources":[{"title":"","url":"https://..."}]}`;
+async function preferDPB(r, blob) {
+  if (!r || r.found === false || DPB(r.matchUrl)) return r;
+  try {
+    const d = await ai(dpbNamePrompt(r, !!blob), {webSearch: true, ...(blob ? {images: [blob]} : {})});
+    if (d && d.found !== false && DPB(d.matchUrl) && String(d.name || '').trim())
+      return {...r, ...d, tags: [...arr(r.tags), ...arr(d.tags)], sources: [...(d.sources || []), {url: String(r.matchUrl), title: hostOf(r.matchUrl)}, ...(r.sources || [])]};
+  } catch (e) { if (!['ds_http', 'invalid_json'].includes(e?.code)) throw e; }
+  return r;
+}
+async function webVerify(p, blob, hints) {
   let last = null;
-  for (const st of STAGES) {
+  const stages = hints?.length ? [{key: 'set', where: 'Disney Pins Blog (site:disneypinsblog.com) first, then the pages of the neighbouring pins listed below, then pin databases', ok: u => /^https?:/i.test(String(u || '')), hints}, ...STAGES] : STAGES;
+  for (const st of stages) {
     let r = null;
     if (blob) { try { r = await ai(verifyPrompt({...p, hasImage: true}, st), {webSearch: true, images: [blob]}); } catch (e) { if (!['ds_http', 'invalid_json'].includes(e?.code)) throw e; } }
     if (!r || r.found === false || !st.ok(r.matchUrl)) { try { const t = await ai(verifyPrompt(p, st), {webSearch: true}); if (t) r = t; } catch (e) { if (!['ds_http', 'invalid_json'].includes(e?.code)) throw e; } }
-    if (r && r.found !== false && st.ok(r.matchUrl) && String(r.name || '').trim()) return r;
+    if (r && r.found !== false && st.ok(r.matchUrl) && String(r.name || '').trim()) return preferDPB(r, blob);
     last = r || last;
   }
   return {...(last || {}), found: false};
@@ -866,14 +897,14 @@ function renderBulk() {
   const el = $('#bulk'); if (!el) return;
   const todo = S.pins.filter(p => !p.verified?.found).length, n = S.pins.length;
   if (BULK.run) el.innerHTML = `<div class="work">${L(`联网核对中 ${BULK.done}/${BULK.total}，已改成正式名称 ${BULK.found} 枚…`, `Web-checking ${BULK.done}/${BULK.total}, ${BULK.found} renamed…`)} <button id="bulkStop">${BULK.stop ? L('正在停止…', 'Stopping…') : L('停止', 'Stop')}</button></div>`;
-  else el.innerHTML = n && aiOn() ? `<div class="row">${todo ? `<button class="y" id="bulkGo">${L(`一键联网核对还没找到的 ${todo} 枚`, `Web-check ${todo} not yet found`)}</button>` : ''}<button id="bulkAll">${L(`全部 ${n} 枚重新核对`, `Re-check all ${n}`)}</button><span class="muted">${L('先查 Disney Pins Blog，没有再查别的网站；关键词 + 图片一起搜，找到就换成正式名称', 'Disney Pins Blog first, then other sites; keywords + image; official names replace guesses')}</span></div>` : '';
+  else el.innerHTML = n && aiOn() ? `<div class="row">${todo ? `<button class="y" id="bulkGo">${L(`一键联网核对还没找到的 ${todo} 枚`, `Web-check ${todo} not yet found`)}</button>` : ''}<button id="bulkAll">${L(`全部 ${n} 枚重新核对`, `Re-check all ${n}`)}</button><span class="muted">${L('按照片上的位置一枚枚查：旁边的 pin 已经查到的系列会先拿来对照；先查 Disney Pins Blog，在别处找到的也会回 Disney Pins Blog 对一遍名字；同一系列会打上同一个系列标签', 'Checks pins in board order: a neighbour\'s set is tried first; Disney Pins Blog first, and names found elsewhere are re-checked against Disney Pins Blog; pins of one set get the same set tag')}</span></div>` : '';
   const go = $('#bulkGo'); if (go) go.onclick = () => bulkVerify(false);
   const al = $('#bulkAll'); if (al) al.onclick = () => bulkVerify(true);
   const st = $('#bulkStop'); if (st) st.onclick = () => { BULK.stop = true; renderBulk(); };
 }
 async function bulkVerify(all) {
   if (BULK.run) return;
-  const list = S.pins.filter(p => all || !p.verified?.found).map(p => p.id);
+  const list = boardOrder(S.pins.filter(p => all || !p.verified?.found)).map(p => p.id);
   if (!list.length) return;
   Object.assign(BULK, {run: true, stop: false, done: 0, total: list.length, found: 0}); renderBulk();
   let next = 0, fail = null;
@@ -881,7 +912,7 @@ async function bulkVerify(all) {
     while (next < list.length && !BULK.stop && !fail) {
       const pid = list[next++], p = S.pins.find(x => x.id === pid);
       if (p) {
-        try { const v = verifyPatch(p, await webVerify(p, await getBlob(p.img))); await base.collection('pins').doc(p.id).update(v); if (v.verified.found) BULK.found++; }
+        try { const v = verifyPatch(p, await webVerify(p, await getBlob(p.img), seriesHints(p, S.pins))); await base.collection('pins').doc(p.id).update(v); Object.assign(p, v); if (v.verified.found) BULK.found++; }
         catch (e) { console.warn('bulk check failed', p.id, e); if (['no_ds_key', 'ds_auth', 'ds_balance', 'network'].includes(e?.code)) fail = e; }
       }
       BULK.done++; renderBulk();
@@ -949,7 +980,7 @@ function openPin(id) {
     vb.disabled = true; $('#vOut').innerHTML = `<div class="work">${L('正在联网查找这枚 pin…（约 20–60 秒）', 'Looking this pin up on the web… (about 20–60 s)')}</div>`;
     try {
       const blob = await getBlob(p.img);
-      const v = verifyPatch({...p, ...readForm()}, await webVerify({...p, ...readForm()}, blob));
+      const v = verifyPatch({...p, ...readForm()}, await webVerify({...p, ...readForm()}, blob, seriesHints(p, S.pins)));
       await base.collection('pins').doc(id).update(v);
       toast(v.verified.found ? L('已用网上查到的正式名称更新', 'Updated with the official name') : L('网上都没找到同款，名称没改', 'Not found online; name kept'), 3500);
       openPin(id); return;
@@ -983,6 +1014,7 @@ let openPending = -1, verifyAll = null, saving = false;
 // Web-checks every detected pin, three at a time.
 async function verifyEach(list) {
   let next = 0;
+  list = list.slice().sort((a, b) => a.box && b.box ? Math.round(ctr(a.box)[1] * 6) - Math.round(ctr(b.box)[1] * 6) || ctr(a.box)[0] - ctr(b.box)[0] : 0);
   const worker = async () => { while (next < list.length) { const p = list[next++], i = pending.indexOf(p); if (i >= 0 && p.keep) await verifyPending(i); } };
   await Promise.all([worker(), worker(), worker()]);
 }
@@ -993,14 +1025,14 @@ function drawPending() {
   const low = pending.filter(p => (p.confidence || 0) < .5).length, dups = dup.filter(Boolean).length;
   out.innerHTML = `<div class="sum">
       <div class="sumh"><b>${L(`找到 ${pending.length} 枚`, `Found ${pending.length}`)}</b><span class="chip on">${L(`已选 ${kept}`, `${kept} selected`)}</span>${dups ? `<span class="chip warnc">${L(`可能已收藏 ${dups}`, `Maybe owned ${dups}`)}</span>` : ''}${low ? `<span class="chip warnc">${L(`把握低 ${low}`, `Low confidence ${low}`)}</span>` : ''}</div>
-      <p class="muted">${L('点一枚可以改名字、标签或调整裁剪；取消右上角的勾就不保存。', 'Tap a pin to edit its name, tags or crop; untick it to skip it.')}</p>
+      <p class="muted">${L('内容不对就点「✎ 修改」：名字、系列、标签都能改，也能调整裁剪；你改过的内容联网核对不会再覆盖。取消右上角的勾就不保存。', 'If something is wrong, tap ✎ Edit to fix the name, series, tags or crop; web check will not overwrite what you changed. Untick a pin to skip it.')}</p>
       <div class="row"><button class="pri" id="saveAll" ${saving ? 'disabled' : ''}>${saving ? L('等联网核对完成…', 'Waiting for web check…') : L(`保存 ${kept} 枚`, `Save ${kept}`)}</button>${dups ? `<button id="skipDup">${L('不保存可能已收藏的', 'Skip maybe-owned')}</button>` : ''}<button id="clearAll">${L('全部放弃', 'Discard all')}</button></div>
     </div>
     <div class="pgrid">${pending.map((p, i) => `<div class="pc${p.keep ? '' : ' off'}" data-i="${i}">
       <button class="pcimg" data-edit="${i}" aria-label="${esc(nm(p))}"><img src="${esc(p.url)}" alt=""></button>
       <label class="pck" aria-label="${L('保存', 'Save')}"><input type="checkbox" data-keep="${i}" ${p.keep ? 'checked' : ''}></label>
       <div class="pbs">${dup[i] ? `<span class="pb dup">${L('可能已有', 'Maybe owned')}</span>` : ''}${(p.confidence || 0) < .5 ? `<span class="pb low">${L('把握低', 'Unsure')}</span>` : ''}${p.busy ? `<span class="pb">${L('核对中…', 'Checking…')}</span>` : p.verified ? (p.found === false ? `<span class="pb low">${L('网上没找到', 'Not found')}</span>` : `<span class="pb ok">${L('已核对', 'Checked')}</span>`) : ''}</div>
-      <div class="pn">${esc(nm(p))}</div><div class="ps">${esc(p.series || '')}</div></div>`).join('')}</div>`;
+      <div class="pn">${esc(nm(p))}</div><div class="ps">${esc(p.series || '')}</div><button class="pe" data-edit="${i}">${L('✎ 修改', '✎ Edit')}</button></div>`).join('')}</div>`;
   $('#saveAll').onclick = saveAll;
   $('#clearAll').onclick = () => { pending = []; drawPending(); };
   const sd = $('#skipDup'); if (sd) sd.onclick = () => { pending.forEach((p, i) => { if (dup[i]) p.keep = false; }); drawPending(); };
@@ -1013,13 +1045,13 @@ function editPending(i) {
   const own = likelyOwned(p);
   sheet(`<div class="top"><h3>${esc(nm(p))}</h3><button data-close>${L('关闭', 'Close')}</button></div>
     <img class="hero" src="${esc(p.url)}" alt="">
-    <div class="row"><button id="eCrop">${L('调整裁剪', 'Adjust crop')}</button>${p.verified || p.busy ? '' : `<button class="y" id="eVer">${L('联网核对', 'Check on web')}</button>`}<span class="muted">${L('把握', 'Confidence')} ${Math.round((p.confidence || 0) * 100)}%</span></div>
+    <div class="row"><button id="eCrop">${L('调整裁剪', 'Adjust crop')}</button>${p.busy ? '' : `<button class="y" id="eVer">${p.verified ? L('按我改的内容重新核对', 'Re-check using my edits') : L('联网核对', 'Check on web')}</button>`}<span class="muted">${L('把握', 'Confidence')} ${Math.round((p.confidence || 0) * 100)}%</span></div>
     ${own ? `<p class="warn">${L('可能已收藏：', 'You may already own: ')}${esc(nm(own))}</p>` : ''}
     <div id="vOut">${p.busy ? `<div class="work">${L('联网核对中…', 'Checking on the web…')}</div>` : p.verified ? `<p class="muted">${esc(p.verified)}</p>${srcHtml(p.sources)}` : ''}</div>
     <div class="f">${pinForm(p)}</div>
     <label class="tog"><input type="checkbox" id="eKeep" ${p.keep ? 'checked' : ''}> ${L('保存这一枚', 'Save this pin')}</label>
     <div class="row"><button class="pri" id="eOk">${L('完成', 'Done')}</button></div>`);
-  const apply = () => { Object.assign(p, readForm(), {keep: $('#eKeep').checked}); };
+  const apply = () => applyPendingForm(p);
   $('#eOk').onclick = () => { apply(); openPending = -1; closeSheet(); drawPending(); };
   $('#eCrop').onclick = async () => {
     apply();
@@ -1027,17 +1059,32 @@ function editPending(i) {
     if (nb) { p.box = nb; p.blob = await cropBlob(p.ph, nb); URL.revokeObjectURL(p.url); p.url = URL.createObjectURL(p.blob); drawPending(); }
     editPending(i);
   };
-  const vb = $('#eVer'); if (vb) vb.onclick = () => { apply(); verifyPending(i); };
+  const vb = $('#eVer'); if (vb) vb.onclick = () => { apply(); verifyPending(i, true); };
 }
-async function verifyPending(i) {
+// Reads the open edit sheet into the pending pin; fields the user changed are locked against web check.
+const LOCKABLE = ['name', 'nameZh', 'series', 'year', 'edition', 'origin', 'tags'];
+function applyPendingForm(p) {
+  if (!$('#eKeep')) return;
+  const f = readForm();
+  p.locked = p.locked || {};
+  for (const k of LOCKABLE) if (JSON.stringify(f[k]) !== JSON.stringify(k === 'tags' ? (p.tags || []) : (p[k] || ''))) p.locked[k] = 1;
+  Object.assign(p, f, {keep: $('#eKeep').checked});
+}
+const sheetOpenFor = i => openPending === i && !$('#sheetBg').classList.contains('hide');
+async function verifyPending(i, mine) {
   const p = pending[i]; if (!p || p.busy) return;
-  p.busy = true; drawPending(); if (openPending === i) editPending(i);
+  if (mine) p.locked = {};  // the user asked to re-check with their edits as hints: let the result fill the fields
+  if (sheetOpenFor(i)) applyPendingForm(p);
+  p.busy = true; drawPending(); if (sheetOpenFor(i)) editPending(i);
   try {
-    const v = verifyPatch(p, await webVerify(p, p.blob));
+    const r = await webVerify(p, p.blob, seriesHints(p, pending));
+    if (sheetOpenFor(i)) applyPendingForm(p);  // keep what was typed while the check ran
+    const v = verifyPatch(p, r);
+    for (const k of Object.keys(p.locked || {})) delete v[k];
     Object.assign(p, v, {verified: v.verified.summary, found: v.verified.found, sources: v.verified.sources});
   } catch (e) { toast(nm(p) + '：' + why(e), 4000); }
   p.busy = false;
-  if (pending[i] === p) { drawPending(); if (openPending === i && !$('#sheetBg').classList.contains('hide')) editPending(i); }
+  if (pending[i] === p) { drawPending(); if (sheetOpenFor(i)) editPending(i); }
 }
 async function saveAll() {
   if (!pending.some(p => p.keep)) return toast(L('没有选中的 pin', 'No pins selected'));
