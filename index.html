@@ -71,6 +71,15 @@ main{max-width:1000px;margin:0 auto;padding:16px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .warn{color:var(--red2);font-weight:800;font-size:14px}.good{color:var(--ok);font-weight:800}
 .src{font-size:13px}.src a{overflow-wrap:anywhere}
+.det .adj{min-height:34px;font-size:13px;padding:0 10px;margin-top:6px;width:110px}
+.btnlike{display:inline-flex;align-items:center;min-height:44px;border-radius:999px;padding:0 18px;font-weight:800;cursor:pointer;background:var(--soft)}
+.crop{position:relative;width:fit-content;max-width:100%;margin:8px auto;overflow:hidden;border-radius:12px;touch-action:none;user-select:none;-webkit-user-select:none}
+.crop img{display:block;max-width:100%;max-height:62vh;pointer-events:none}
+.cbox{position:absolute;border:3px solid var(--yel);box-shadow:0 0 0 9999px rgba(0,0,0,.5);cursor:move;touch-action:none}
+.cbox i{position:absolute;width:28px;height:28px;border-radius:50%;background:var(--yel);border:2px solid #171313}
+.cbox i[data-h=nw]{left:-15px;top:-15px;cursor:nwse-resize}.cbox i[data-h=ne]{right:-15px;top:-15px;cursor:nesw-resize}
+.cbox i[data-h=sw]{left:-15px;bottom:-15px;cursor:nesw-resize}.cbox i[data-h=se]{right:-15px;bottom:-15px;cursor:nwse-resize}
+@media(max-width:420px){.det .adj{width:100%}}
 @media(max-width:420px){.det{grid-template-columns:1fr}.det img{width:100%;height:auto;aspect-ratio:1}}
 
 #seriesForm{display:flex;gap:8px}#seriesForm input{flex:1}
@@ -368,42 +377,171 @@ async function ai(prompt, opt = {}) {
 }
 
 /* ---------- images ---------- */
-async function readPhoto(file) {
+const toJpeg = (cv, q = .88) => new Promise(r => cv.toBlob(r, 'image/jpeg', q));
+async function loadCanvas(blob, max = 2400) {
   let src;
-  try { src = await createImageBitmap(file); }
-  catch { src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
-  const w = src.width, h = src.height, s = Math.min(1, 2400 / Math.max(w, h));
-  const c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
+  try { src = await createImageBitmap(blob); }
+  catch { src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(blob); }); }
+  const s = Math.min(1, max / Math.max(src.width, src.height));
+  const c = document.createElement('canvas'); c.width = Math.round(src.width * s); c.height = Math.round(src.height * s);
   c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+// Draws a labelled percentage grid so the AI can read positions off the picture instead of guessing pixel coordinates.
+function drawGrid(g) {
+  const x = g.getContext('2d'), W = g.width, H = g.height, fs = Math.max(13, Math.round(Math.min(W, H) / 42));
+  x.lineWidth = Math.max(1, Math.round(Math.min(W, H) / 700));
+  x.strokeStyle = 'rgba(255,235,0,.6)';
+  for (let i = 1; i < 10; i++) {
+    x.beginPath(); x.moveTo(W * i / 10, 0); x.lineTo(W * i / 10, H); x.stroke();
+    x.beginPath(); x.moveTo(0, H * i / 10); x.lineTo(W, H * i / 10); x.stroke();
+  }
+  x.font = `bold ${fs}px sans-serif`; x.lineJoin = 'round'; x.lineWidth = Math.max(2, fs / 5);
+  const lab = (t, px, py, al, bl) => { x.textAlign = al; x.textBaseline = bl; x.strokeStyle = '#000'; x.strokeText(t, px, py); x.fillStyle = '#ffeb00'; x.fillText(t, px, py); };
+  for (let i = 1; i < 10; i++) {
+    const t = String(i * 10), px = W * i / 10, py = H * i / 10;
+    lab(t, px, 3, 'center', 'top'); lab(t, px, H - 3, 'center', 'bottom');
+    lab(t, 4, py, 'left', 'middle'); lab(t, W - 4, py, 'right', 'middle');
+  }
+}
+async function readPhoto(file) {
+  const c = await loadCanvas(file);
   const sendScale = Math.min(1, 1568 / Math.max(c.width, c.height));
   const d = document.createElement('canvas'); d.width = Math.round(c.width * sendScale); d.height = Math.round(c.height * sendScale);
   d.getContext('2d').drawImage(c, 0, 0, d.width, d.height);
-  const send = await new Promise(r => d.toBlob(r, 'image/jpeg', .88));
-  return {c, send, sw: d.width, sh: d.height};
+  const send = await toJpeg(d);
+  drawGrid(d);
+  const grid = await toJpeg(d, .85);
+  return {c, send, grid, sw: d.width, sh: d.height};
 }
-function cropBlob(ph, box, pad = .07, max = 640) {
-  let b = (Array.isArray(box) ? box : []).map(Number);
-  if (b.length !== 4 || !b.every(isFinite)) b = [0, 0, 1, 1];
+// Turns whatever box format the AI returned into fractions [x0,y0,x1,y1] of the photo.
+function normBox(box, ph) {
+  let b = Array.isArray(box) ? box : (box && typeof box === 'object' ? [box.x0 ?? box.left, box.y0 ?? box.top, box.x1 ?? box.right, box.y1 ?? box.bottom] : []);
+  b = b.map(Number);
+  if (b.length !== 4 || !b.every(isFinite)) return null;
   const mx = Math.max(...b);
-  if (mx > 1000.5) b = [b[0] / ph.sw, b[1] / ph.sh, b[2] / ph.sw, b[3] / ph.sh];   // pixels of the sent image
-  else if (mx > 1.5) b = b.map(v => v / 1000);                                      // 0–1000 normalized
-  let [x0, y0, x1, y1] = b; if (x1 <= x0 || y1 <= y0) [x0, y0, x1, y1] = [0, 0, 1, 1];
-  const bw = x1 - x0, bh = y1 - y0;
-  x0 = Math.max(0, x0 - bw * pad); y0 = Math.max(0, y0 - bh * pad); x1 = Math.min(1, x1 + bw * pad); y1 = Math.min(1, y1 + bh * pad);
-  const sx = x0 * ph.c.width, sy = y0 * ph.c.height, sw = (x1 - x0) * ph.c.width, sh = (y1 - y0) * ph.c.height;
+  if (mx <= 1.5) {}
+  else if (mx <= 100.5) b = b.map(v => v / 100);
+  else if (mx <= 1000.5) b = b.map(v => v / 1000);
+  else b = [b[0] / ph.sw, b[1] / ph.sh, b[2] / ph.sw, b[3] / ph.sh];
+  let [x0, y0, x1, y1] = b;
+  if (x1 < x0) [x0, x1] = [x1, x0];
+  if (y1 < y0) [y0, y1] = [y1, y0];
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(1, x1); y1 = Math.min(1, y1);
+  return x1 - x0 < .01 || y1 - y0 < .01 ? null : [x0, y0, x1, y1];
+}
+// Foreground mask: pixels that differ from the background (cork, cloth, table) sampled along the photo's border.
+function analyse(ph) {
+  if (ph.an) return ph.an;
+  const s = Math.min(1, 420 / Math.max(ph.c.width, ph.c.height)), W = Math.max(1, Math.round(ph.c.width * s)), H = Math.max(1, Math.round(ph.c.height * s));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d', {willReadFrequently: true}); cx.drawImage(ph.c, 0, 0, W, H);
+  const px = cx.getImageData(0, 0, W, H).data, band = Math.max(2, Math.round(Math.min(W, H) * .04));
+  const R = [], G = [], B = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (x < band || y < band || x >= W - band || y >= H - band) { const i = (y * W + x) * 4; R.push(px[i]); G.push(px[i + 1]); B.push(px[i + 2]); }
+  const med = a => a.sort((p, q) => p - q)[a.length >> 1], bg = [med(R.slice()), med(G.slice()), med(B.slice())];
+  const dist = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) { const r = px[i * 4] - bg[0], g = px[i * 4 + 1] - bg[1], b = px[i * 4 + 2] - bg[2]; dist[i] = Math.sqrt(r * r * .3 + g * g * .59 + b * b * .11) + Math.abs((px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]) / 3 - (bg[0] + bg[1] + bg[2]) / 3) * .5; }
+  const bd = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (x < band || y < band || x >= W - band || y >= H - band) bd.push(dist[y * W + x]);
+  bd.sort((p, q) => p - q);
+  const T = Math.max(22, bd[Math.floor(bd.length * .8)] * 1.5);
+  let m = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) m[i] = dist[i] > T ? 1 : 0;
+  const morph = (src, keep) => { const o = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < W && yy < H && src[yy * W + xx]) n++; } o[y * W + x] = keep(n, src[y * W + x]) ? 1 : 0; } return o; };
+  const erode = a => morph(a, n => n === 9), dilate = a => morph(a, n => n > 0);
+  m = dilate(erode(m));            // drop cork speckles
+  m = erode(dilate(dilate(m)));    // close small gaps inside a pin
+  return ph.an = {W, H, m};
+}
+// Snaps an approximate box onto the pin underneath it. Falls back to the AI box when the picture is unclear.
+function snapBox(ph, b) {
+  try {
+    const {W, H, m} = analyse(ph);
+    const bw = b[2] - b[0], bh = b[3] - b[1], ba = bw * bh;
+    const ix0 = b[0] * W, iy0 = b[1] * H, ix1 = b[2] * W, iy1 = b[3] * H, cxm = (ix0 + ix1) / 2, cym = (iy0 + iy1) / 2;
+    for (const grow of [.35, .8, 1.5]) {        // widen the search window until the pin is found whole
+      const wx0 = Math.max(0, Math.floor((b[0] - bw * grow) * W)), wy0 = Math.max(0, Math.floor((b[1] - bh * grow) * H));
+      const wx1 = Math.min(W - 1, Math.ceil((b[2] + bw * grow) * W)), wy1 = Math.min(H - 1, Math.ceil((b[3] + bh * grow) * H));
+      const seen = new Uint8Array(W * H); let best = null;
+      for (let y = wy0; y <= wy1; y++) for (let x = wx0; x <= wx1; x++) {
+        const k = y * W + x; if (!m[k] || seen[k]) continue;
+        const st = [k]; seen[k] = 1; let inside = 0, cd = 1e9, x0 = x, x1 = x, y0 = y, y1 = y;
+        while (st.length) {
+          const q = st.pop(), qx = q % W, qy = (q - qx) / W;
+          if (qx >= ix0 && qx <= ix1 && qy >= iy0 && qy <= iy1) inside++;
+          cd = Math.min(cd, Math.hypot(qx - cxm, qy - cym));
+          if (qx < x0) x0 = qx; if (qx > x1) x1 = qx; if (qy < y0) y0 = qy; if (qy > y1) y1 = qy;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = qx + dx, ny = qy + dy; if (nx < wx0 || ny < wy0 || nx > wx1 || ny > wy1) continue; const nk = ny * W + nx; if (m[nk] && !seen[nk]) { seen[nk] = 1; st.push(nk); } }
+        }
+        const score = inside - cd * 2;
+        if (inside > 0 && (!best || score > best.score)) best = {score, inside, x0, x1, y0, y1};
+      }
+      if (!best || best.inside < bw * W * bh * H * .12) return b;
+      const touches = (best.x0 <= wx0 && wx0 > 0) || (best.y0 <= wy0 && wy0 > 0) || (best.x1 >= wx1 && wx1 < W - 1) || (best.y1 >= wy1 && wy1 < H - 1);
+      if (touches) continue;
+      const r = [best.x0 / W, best.y0 / H, (best.x1 + 1) / W, (best.y1 + 1) / H], ra = (r[2] - r[0]) * (r[3] - r[1]);
+      if (ra < ba * .2 || r[2] - r[0] > bw * 1.9 || r[3] - r[1] > bh * 1.9 || ra > .5) return b;   // too small, or merged with a touching neighbour
+      return r;
+    }
+    return b;
+  } catch { return b; }
+}
+const padBox = (b, pad = .06) => { const bw = b[2] - b[0], bh = b[3] - b[1]; return [Math.max(0, b[0] - bw * pad), Math.max(0, b[1] - bh * pad), Math.min(1, b[2] + bw * pad), Math.min(1, b[3] + bh * pad)]; };
+// AI box -> final crop box (fractions, padding included).
+const locate = (ph, box) => { const b = normBox(box, ph); return b ? padBox(snapBox(ph, b)) : [0, 0, 1, 1]; };
+window.PinBookDebug = {readPhoto, normBox, snapBox, locate};   // used by automated tests
+function cropBlob(ph, b, max = 640) {
+  const sx = b[0] * ph.c.width, sy = b[1] * ph.c.height, sw = Math.max(1, (b[2] - b[0]) * ph.c.width), sh = Math.max(1, (b[3] - b[1]) * ph.c.height);
   const k = Math.min(1, max / Math.max(sw, sh));
   const o = document.createElement('canvas'); o.width = Math.max(1, Math.round(sw * k)); o.height = Math.max(1, Math.round(sh * k));
   o.getContext('2d').drawImage(ph.c, sx, sy, sw, sh, 0, 0, o.width, o.height);
-  return new Promise(r => o.toBlob(r, 'image/jpeg', .88));
+  return toJpeg(o);
+}
+// Manual crop: drag the box to move it, drag a corner to resize. Resolves with fractions, or null if cancelled.
+function cropper(canvas, box) {
+  return new Promise(async res => {
+    const url = URL.createObjectURL(await toJpeg(canvas, .85));
+    let b = (box || [.1, .1, .9, .9]).slice();
+    sheet(`<div class="top"><h3>${L('调整裁剪', 'Adjust crop')}</h3><button id="cropNo">${L('取消', 'Cancel')}</button></div>
+      <p class="muted">${L('拖动黄框移动，拖四个角调整大小，让 pin 刚好在框里。', 'Drag the yellow box to move it and its corners to resize, so the pin fits inside.')}</p>
+      <div class="crop"><img src="${url}" alt="" draggable="false"><div class="cbox"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div>
+      <div class="row"><button class="pri" id="cropOk">${L('确定', 'Done')}</button></div>`);
+    const wrap = $('#sheet .crop'), cb = wrap.querySelector('.cbox');
+    const draw = () => Object.assign(cb.style, {left: b[0] * 100 + '%', top: b[1] * 100 + '%', width: (b[2] - b[0]) * 100 + '%', height: (b[3] - b[1]) * 100 + '%'});
+    draw();
+    let drag = null;
+    wrap.addEventListener('pointerdown', e => {
+      const h = e.target.dataset?.h || (e.target === cb ? 'move' : null); if (!h) return;
+      e.preventDefault(); wrap.setPointerCapture(e.pointerId);
+      drag = {h, x: e.clientX, y: e.clientY, b: b.slice(), r: wrap.getBoundingClientRect()};
+    });
+    wrap.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const dx = (e.clientX - drag.x) / drag.r.width, dy = (e.clientY - drag.y) / drag.r.height, o = drag.b, MIN = .03;
+      if (drag.h === 'move') { const w = o[2] - o[0], hh = o[3] - o[1], x0 = Math.min(1 - w, Math.max(0, o[0] + dx)), y0 = Math.min(1 - hh, Math.max(0, o[1] + dy)); b = [x0, y0, x0 + w, y0 + hh]; }
+      else {
+        b = o.slice();
+        if (drag.h.includes('w')) b[0] = Math.min(o[2] - MIN, Math.max(0, o[0] + dx)); else b[2] = Math.max(o[0] + MIN, Math.min(1, o[2] + dx));
+        if (drag.h.includes('n')) b[1] = Math.min(o[3] - MIN, Math.max(0, o[1] + dy)); else b[3] = Math.max(o[1] + MIN, Math.min(1, o[3] + dy));
+      }
+      draw();
+    });
+    const end = () => { drag = null; };
+    wrap.addEventListener('pointerup', end); wrap.addEventListener('pointercancel', end);
+    const done = v => { URL.revokeObjectURL(url); closeSheet(); res(v); };
+    $('#cropOk').onclick = () => done(b);
+    $('#cropNo').onclick = () => done(null);
+  });
 }
 
 /* ---------- AI prompts ---------- */
 const FIELDS = '"name":"official English pin name if you know it, otherwise a precise descriptive English name","nameZh":"中文名","characters":["Stitch"],"series":"series/set name or empty","year":"release year or empty","edition":"e.g. LE 3000 / Limited Release / Open Edition / Hidden Mickey / Chaser / Mystery / unknown","origin":"WDW / Disneyland / DLP / Tokyo / Shanghai / Hong Kong / shopDisney / unknown","tags":["8-14 short search tags, BOTH Chinese and English, e.g. 史迪奇, Stitch, 圣诞, Christmas, 挂件, dangle, 限量, LE"],"desc":"one-sentence visual description: shape, main colors, any text printed on the pin, features like glitter, dangle, slider, pin-on-pin, spinner, light-up","confidence":0.0';
-const BOX = 'a bounding box "box":[x0,y0,x1,y1] in coordinates normalized to 0-1000 (0,0 = top-left corner of the image, 1000,1000 = bottom-right corner), tight around that pin';
+const BOX = 'a bounding box "box":[x0,y0,x1,y1] in PERCENT of the image width and height (0-100). Read the positions off the yellow grid in the second image: its lines are every 10%, labelled 10…90 along all four edges. x0,y0 = top-left corner of the pin, x1,y1 = bottom-right corner. The box must be tight around that one pin and must not include neighbouring pins';
+const TWO_IMAGES = 'Two copies of the same photo are attached: image 1 is the clean photo (use it to identify pins), image 2 is the same photo with a percentage grid drawn on it (use it only to locate pins).';
 const detectPrompt = () => `You are an expert in Disney trading pins (Disney Parks, shopDisney, Hidden Mickey, limited editions, mystery boxes, event pins).
-The attached photo shows one or more Disney trading pins (on a board, lanyard, bag, cloth or table). Find EVERY individual pin (up to 30). Ignore backing cards, lanyards and non-pin objects.
+${TWO_IMAGES} The photo shows one or more Disney trading pins (on a board, lanyard, bag, cloth or table). Find EVERY individual pin (up to 30). Ignore backing cards, lanyards and non-pin objects.
 For each pin give ${BOX}, and identify it as specifically as you can.
-Reply in JSON only: {"pins":[{"box":[100,120,380,400],${FIELDS}}]}  — order pins left to right, top to bottom.`;
+Reply in JSON only: {"pins":[{"box":[12,8,31,30],${FIELDS}}]}  — order pins left to right, top to bottom.`;
 
 const verifyPrompt = p => `You are an expert in Disney trading pins. ${p.hasImage ? 'The attached image is one pin. ' : ''}A first guess at it is:
 ${JSON.stringify({name: p.name, nameZh: p.nameZh, series: p.series, year: p.year, edition: p.edition, desc: p.desc})}
@@ -483,6 +621,7 @@ function openPin(id) {
   const p = S.pins.find(x => x.id === id); if (!p) return;
   sheet(`<div class="top"><h3>${esc(nm(p))}</h3><button data-close>${L('关闭', 'Close')}</button></div>
     ${pic(p.img, 'hero')}
+    <div class="row">${p.src ? `<button id="pCrop">${L('调整裁剪', 'Adjust crop')}</button>` : ''}<label class="btnlike"><input type="file" id="pNew" accept="image/*" class="hide">${L('更换照片', 'Replace photo')}</label></div>
     <p class="muted">${esc(p.desc || '')}</p>${p.verified ? `<p class="good">${L('已联网核对', 'Web-checked')} ${esc(new Date(p.verified.at).toLocaleDateString())}</p>${srcHtml(p.verified.sources)}` : ''}
     <div class="f">${pinForm(p)}</div>
     <label class="tog"><input type="checkbox" id="f_trade" ${p.trade ? 'checked' : ''}> ${L('可以拿去交换', 'Available for trade')}</label>
@@ -494,8 +633,28 @@ function openPin(id) {
   $('#pDel').onclick = () => {
     $('#vOut').innerHTML = `<p class="warn">${L('确定删除这枚 pin 和它的照片？删除后不能恢复。', 'Delete this pin and its photo? This can\'t be undone.')}</p><div class="row"><button class="pri" id="pDel2">${L('确定删除', 'Delete for good')}</button></div>`;
     $('#pDel2').onclick = async () => {
-      try { await base.collection('pins').doc(id).delete(); deletePhoto(p.img); toast(L('已删除', 'Deleted')); closeSheet(); } catch (e) { toast(why(e)); }
+      try { await base.collection('pins').doc(id).delete(); deletePhoto(p.img); if (p.src && !S.pins.some(x => x.id !== id && x.src === p.src)) deletePhoto(p.src); toast(L('已删除', 'Deleted')); closeSheet(); } catch (e) { toast(why(e)); }
     };
+  };
+  const recrop = async (c, box, src) => {
+    const nb = await cropper(c, box); if (!nb) return openPin(id);
+    toast(L('保存中…', 'Saving…'), 6000);
+    const nid = await upload(await cropBlob({c}, nb)); if (!nid) return openPin(id);
+    try { await base.collection('pins').doc(id).update({img: nid, box: nb, ...(src ? {src} : {})}); } catch (e) { toast(why(e)); return; }
+    const old = p.img; if (old) deletePhoto(old);
+    if (src && p.src && p.src !== src && !S.pins.some(x => x.id !== id && x.src === p.src)) deletePhoto(p.src);
+    toast(L('照片已更新', 'Photo updated')); openPin(id);
+  };
+  const cb = $('#pCrop'); if (cb) cb.onclick = async () => {
+    cb.disabled = true; const b = await getBlob(p.src); cb.disabled = false;
+    if (!b) return toast(L('原图读取失败，请检查网络。', 'Could not load the original photo. Check your connection.'));
+    recrop(await loadCanvas(b), p.box);
+  };
+  $('#pNew').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const c = await loadCanvas(f); toast(L('上传原图…', 'Uploading photo…'), 6000);
+    const src = await upload(await toJpeg(c, .85)); if (!src) return;
+    recrop(c, [.05, .05, .95, .95], src);
   };
   const vb = $('#pVer'); if (vb) vb.onclick = async () => {
     vb.disabled = true; $('#vOut').innerHTML = `<div class="work">${L('正在联网查找这枚 pin…（约 20–60 秒）', 'Looking this pin up on the web… (about 20–60 s)')}</div>`;
@@ -521,11 +680,11 @@ $('#addFile').addEventListener('change', async e => {
   out.innerHTML = `<div class="work">${L('正在识别照片里的每一枚 pin…（通常 20–60 秒）', 'Finding every pin in the photo… (usually 20–60 s)')}</div>`;
   try {
     const ph = await readPhoto(f);
-    const r = await ai(detectPrompt(), {images: [ph.send]});
+    const r = await ai(detectPrompt(), {images: [ph.send, ph.grid]});
     const found = Array.isArray(r?.pins) ? r.pins : [];
     if (!found.length) { out.innerHTML = `<p class="warn">${L('没有找到 pin，换个角度或光线再拍一张试试。', 'No pins found. Try another angle or better light.')}</p>`; return; }
     pending = [];
-    for (const x of found) pending.push({...clean(x), qty: 1, blob: await cropBlob(ph, x.box), keep: true, sources: [], verified: null});
+    for (const x of found) { const box = locate(ph, x.box); pending.push({...clean(x), qty: 1, ph, box, blob: await cropBlob(ph, box), keep: true, sources: [], verified: null}); }
     pending.forEach(p => p.url = URL.createObjectURL(p.blob));
     drawPending();
     if ($('#webChk').checked) for (let i = 0; i < pending.length; i++) await verifyPending(i);
@@ -536,7 +695,7 @@ function drawPending() {
   if (!pending.length) { out.innerHTML = ''; return; }
   out.innerHTML = `<p class="good">${L(`找到 ${pending.length} 枚，检查一下名字和标签，再保存：`, `Found ${pending.length}. Check names and tags, then save:`)}</p>` + pending.map((p, i) => {
     const own = likelyOwned(p);
-    return `<div class="det" data-i="${i}"><div><img src="${esc(p.url)}" alt=""><label class="tog"><input type="checkbox" data-k="keep" ${p.keep ? 'checked' : ''}> ${L('保存', 'Save')}</label></div>
+    return `<div class="det" data-i="${i}"><div><img src="${esc(p.url)}" alt=""><button class="adj" data-adj="${i}">${L('调整裁剪', 'Adjust crop')}</button><label class="tog"><input type="checkbox" data-k="keep" ${p.keep ? 'checked' : ''}> ${L('保存', 'Save')}</label></div>
     <div>${own ? `<p class="warn">${L('可能已收藏：', 'You may already own: ')}${esc(nm(own))}</p>` : ''}
     <div class="f">${[['nameZh', L('中文名', 'Chinese name')], ['name', L('英文名', 'English name')], ['series', L('系列', 'Series'), 1], ['year', L('年份', 'Year')], ['edition', L('版本', 'Edition')], ['tags', L('标签', 'Tags'), 1]].map(([k, l, w]) => `<div class="${w ? 'w' : ''}"><label class="s">${l}<input data-k="${k}" value="${esc(k === 'tags' ? p.tags.join(', ') : p[k])}"></label></div>`).join('')}</div>
     <div class="row"><span class="muted">${L('把握', 'Confidence')} ${Math.round((p.confidence || 0) * 100)}%</span>${p.verified ? `<span class="good">${L('已联网核对', 'Web-checked')}</span>` : `<button class="y" data-ver="${i}">${L('联网核对', 'Check on web')}</button>`}</div>
@@ -550,7 +709,13 @@ $('#addOut').addEventListener('input', e => {
   const p = pending[+d.dataset.i]; if (!p) return;
   if (k === 'keep') p.keep = e.target.checked; else if (k === 'tags') p.tags = arr(e.target.value); else p[k] = e.target.value;
 });
-$('#addOut').addEventListener('click', e => { const b = e.target.closest('[data-ver]'); if (b) verifyPending(+b.dataset.ver); });
+$('#addOut').addEventListener('click', async e => {
+  const b = e.target.closest('[data-ver]'); if (b) return verifyPending(+b.dataset.ver);
+  const a = e.target.closest('[data-adj]'); if (!a) return;
+  const p = pending[+a.dataset.adj]; if (!p?.ph) return;
+  const nb = await cropper(p.ph.c, p.box); if (!nb) return;
+  p.box = nb; p.blob = await cropBlob(p.ph, nb); URL.revokeObjectURL(p.url); p.url = URL.createObjectURL(p.blob); drawPending();
+});
 async function verifyPending(i) {
   const p = pending[i]; if (!p) return;
   const box = document.querySelector(`.det[data-i="${i}"] .vmsg`);
@@ -566,11 +731,13 @@ async function saveAll() {
   if (!CFG.ghToken) return toast(why(err('no_gh')), 4000);
   const btn = $('#saveAll'); btn.disabled = true;
   let n = 0;
+  const srcIds = new Map();
   for (const p of keep) {
     btn.textContent = L(`保存中 ${n + 1}/${keep.length}…`, `Saving ${n + 1}/${keep.length}…`);
     try {
+      if (p.ph && !srcIds.has(p.ph)) srcIds.set(p.ph, await upload(await toJpeg(p.ph.c, .85)));   // keep the original photo so the crop can be fixed later
       const id = await upload(p.blob);
-      await base.collection('pins').doc().set({name: p.name, nameZh: p.nameZh, characters: p.characters, series: p.series, year: p.year, edition: p.edition, origin: p.origin, tags: p.tags, desc: p.desc, qty: Number(p.qty) || 1, trade: false, notes: '', img: id, created: Date.now(), verified: p.verified ? {at: Date.now(), sources: p.sources, summary: p.verified} : null});
+      await base.collection('pins').doc().set({name: p.name, nameZh: p.nameZh, characters: p.characters, series: p.series, year: p.year, edition: p.edition, origin: p.origin, tags: p.tags, desc: p.desc, qty: Number(p.qty) || 1, trade: false, notes: '', img: id, src: srcIds.get(p.ph) || '', box: p.box || null, created: Date.now(), verified: p.verified ? {at: Date.now(), sources: p.sources, summary: p.verified} : null});
       n++;
     } catch (e) { toast(why(e)); break; }
   }
@@ -588,8 +755,9 @@ $('#manualAdd').addEventListener('click', () => {
     $('#mSave').disabled = true;
     try {
       let id = ''; const f = $('#mFile').files[0];
-      if (f) { const ph = await readPhoto(f); id = await upload(await cropBlob(ph, [0, 0, 1, 1], 0)); }
-      await base.collection('pins').doc().set({...d, characters: [], desc: '', trade: false, img: id, created: Date.now(), verified: null});
+      let src = '', box = null;
+      if (f) { const c = await loadCanvas(f), ph = {c}; src = await upload(await toJpeg(c, .85)); box = [0, 0, 1, 1]; id = await upload(await cropBlob(ph, box)); }
+      await base.collection('pins').doc().set({...d, characters: [], desc: '', trade: false, img: id, src, box, created: Date.now(), verified: null});
       toast(L('已添加', 'Added')); closeSheet();
     } catch (e) { toast(why(e)); $('#mSave').disabled = false; }
   };
@@ -613,12 +781,12 @@ $('#chkFile').addEventListener('change', async e => {
   out.innerHTML = `<div class="work">${L('第 1 步：识别照片里的 pin…', 'Step 1: finding the pins in the photo…')}</div>`;
   try {
     const ph = await readPhoto(f);
-    const det = await ai(`You are an expert in Disney trading pins. Find every individual Disney pin in the attached photo (up to 8, largest/clearest first). For each give ${BOX}, and identify it.
-Reply in JSON only: {"pins":[{"box":[100,120,380,400],${FIELDS},"keywords":["6-10 distinctive search words in English and Chinese: characters, theme, series, colors, text on pin"]}]}`, {images: [ph.send]});
+    const det = await ai(`You are an expert in Disney trading pins. ${TWO_IMAGES} Find every individual Disney pin in the photo (up to 8, largest/clearest first). For each give ${BOX}, and identify it.
+Reply in JSON only: {"pins":[{"box":[12,8,31,30],${FIELDS},"keywords":["6-10 distinctive search words in English and Chinese: characters, theme, series, colors, text on pin"]}]}`, {images: [ph.send, ph.grid]});
     const found = (Array.isArray(det?.pins) ? det.pins : []).slice(0, 8);
     if (!found.length) { out.innerHTML = `<p class="warn">${L('没认出 pin，靠近一点再拍。', 'No pins recognized. Get closer and try again.')}</p>`; return; }
     const items = [];
-    for (const x of found) { const c = clean(x); items.push({...c, keywords: arr(x.keywords), blob: await cropBlob(ph, x.box)}); }
+    for (const x of found) { const c = clean(x); items.push({...c, keywords: arr(x.keywords), blob: await cropBlob(ph, locate(ph, x.box))}); }
     items.forEach(it => it.url = URL.createObjectURL(it.blob));
     const draw = () => { const step = $('#chkStep')?.outerHTML || ''; out.innerHTML = step + items.map((it, i) => `<div class="det"><img src="${esc(it.url)}" alt=""><div>
       <b>${esc(nm(it))}</b><br><span class="muted">${esc([it.series, it.year, it.edition].filter(Boolean).join(' · '))}</span>
