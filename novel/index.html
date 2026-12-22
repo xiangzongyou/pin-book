@@ -48,18 +48,19 @@ label{display:block;font-weight:600;margin:14px 0 4px}
 .item{border-top:1px solid var(--line);padding:12px 0}.item:first-of-type{border-top:0}
 .tag{display:inline-block;font-size:.8em;font-weight:700;color:var(--red);margin-right:8px}
 .warn{background:var(--redbg);border-radius:8px;padding:12px 16px;margin:12px 0}
+.jump{display:none;width:100%;margin-bottom:12px}#side{scroll-margin-top:130px}
 .chs{display:flex;flex-direction:column;gap:4px}
 .chs button{border:0;text-align:left;color:var(--ink);padding:6px 10px;line-height:1.4}
 .chs button.on{background:var(--soft);font-weight:700}
 .people{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px}
 .people .opt label{margin:6px 0 0;font-size:.86em}.people input{padding:6px 10px;min-height:44px}
-#bar{position:fixed;left:0;right:0;bottom:0;background:var(--main);color:var(--on);padding:12px max(16px,3vw);display:flex;gap:16px;align-items:center;justify-content:space-between;z-index:9}
+#bar{position:fixed;left:0;right:0;bottom:0;background:var(--main);color:var(--on);padding:12px max(16px,3vw) max(12px,env(safe-area-inset-bottom));display:flex;gap:16px;align-items:center;justify-content:space-between;z-index:9}
 #bar button{color:inherit;border-color:currentColor}
 #bar[hidden]{display:none}
 #text{min-height:62vh;font-size:1.05em;line-height:2}
 summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--main);font-weight:600}
 @media(max-width:1080px){.write{grid-template-columns:minmax(0,1fr) 320px}.write .chs{grid-column:1/-1;flex-direction:row;overflow-x:auto}.chs button{flex:none}}
-@media(max-width:760px){.two,.three,.write{grid-template-columns:minmax(0,1fr)}.write .side{position:static;max-height:none}main{padding-top:18px}nav button{padding:10px 11px}}
+@media(max-width:760px){.jump{display:block}#text{min-height:56vh}.two,.three,.write{grid-template-columns:minmax(0,1fr)}.write .side{position:static;max-height:none}main{padding-top:18px}nav button{padding:10px 11px}}
 </style>
 </head>
 <body>
@@ -129,7 +130,7 @@ async function ds({sys, user, model = flash, think = false, json = false, max = 
   };
   try {
     for (;;) { const {done, value} = await rd.read(); if (done) break; buf += dec.decode(value, {stream: true}); const ls = buf.split('\n'); buf = ls.pop(); ls.forEach(l => line(l.trim())); }
-  } catch (e) { if (e.name === 'AbortError') throw e; throw Error('连接中途断开了，请再试一次。'); }
+  } catch (e) { if (e.name === 'AbortError') throw e; throw Error('连接中途断开了，请再试一次。写的时候请不要锁屏或切到别的 App。'); }
   line(buf.trim());
   if (fin === 'length') throw Error('AI 的回答太长被截断了，请再试一次。');
   if (fin === 'content_filter') throw Error('DeepSeek 拦下了这段内容，请换个说法再试。');
@@ -147,9 +148,9 @@ async function dsJson(o) {
 async function run(msg, fn) {
   if (job) return say('还有一件事没做完，请等一下。');
   const book = B; job = new AbortController(); const sig = job.signal; clearLive(); say(msg, true); draw();
-  let end = '';
+  let end = '', lock = null; const awake = async () => { try { lock = await navigator.wakeLock.request('screen'); if (!job) lock.release(); } catch { } }; awake();
   try { end = await fn(sig, book) || ''; } catch (e) { end = e.name === 'AbortError' ? '已停止。' : e.message; }
-  job = null; saveNow(); draw(); if (end) say(end, true); else $('#bar').hidden = true;
+  job = null; if (lock) lock.release().catch(() => {}); saveNow(); draw(); if (end) say(end, true); else $('#bar').hidden = true;
 }
 
 /* ---------- 给 AI 的要求 ---------- */
@@ -342,7 +343,7 @@ V.write = () => {
 <div class="row"><button class="${c.plans.length ? '' : 'p'}" data-a="plans" ${dis}>${c.plans.length ? '换三种走法' : '给我三种走法'}</button></div>
 ${c.plans.length ? `<details ${c.text ? '' : 'open'}><summary>三种走法${c.plan >= 0 ? `，已选“${esc(c.plans[c.plan].name)}”` : ''}</summary><div class="three" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))">${c.plans.map((p, i) => `<article class="opt ${c.plan === i ? 'on' : ''}"><h3>${esc(p.name)}</h3>${p.beats.map(x => `<p class="small">${esc(x)}</p>`).join('')}<p class="small"><b>代价：</b>${esc(p.cost)}</p><p class="small"><b>变化：</b>${esc(p.change)}</p><p class="small"><b>收尾：</b>${esc(p.ending)}</p>${used.includes(p.end) ? '<p class="small"><span class="tag">最近用过这种结尾</span></p>' : ''}<button class="t" data-a="pick" data-i="${i}">${c.plan === i ? '已选' : '选这个'}</button></article>`).join('')}</div></details>` : ''}
 ${c.plan >= 0 && !c.text ? `<div class="row"><button class="p" data-a="write" ${dis}>开始写这一章</button></div>` : ''}
-<div class="row" style="justify-content:space-between"><label for="text" style="margin:0">正文</label><span id="count" class="dim small">${count(c)}</span></div>
+<div class="row" style="justify-content:space-between"><label for="text" style="margin:0">正文</label><span id="count" class="dim small">${count(c)}</span></div>${c.text ? '<button class="p jump" data-a="jump">看修改建议</button>' : ''}
 <textarea id="text" ${job ? 'readonly' : ''} placeholder="AI 写的正文会出现在这里。也可以把已有的章节贴进来，再点「检查这一章」。">${esc(c.text)}</textarea>
 ${c.text ? `<label for="want">还想改什么？用自己的话说</label><textarea id="want" rows="2" placeholder="例如：叔父太好说话了，让他先拒绝。"></textarea>
 <div class="row"><button data-a="wantFix" ${dis}>按我说的改</button><button data-a="rewrite" ${dis}>整章重写</button>${c.prev ? `<button data-a="undo" ${dis}>退回上一稿</button>` : ''}</div>
@@ -352,7 +353,7 @@ ${c.text ? `<label for="want">还想改什么？用自己的话说</label><texta
 const finals = () => B.chapters.map((c, i) => [c, i]).filter(([c]) => c.final);
 V.book = () => { const f = finals(), dr = B.chapters.filter(c => c.text && !c.final).length, dt = f.filter(([c]) => c.dirty).length, words = f.reduce((s, [c]) => s + c.text.replace(/\s/g, '').length, 0);
   return `<h1>${esc(B.title || '未命名的书')}</h1><p>已定稿 ${f.length} 章，约 ${words} 字。${dr ? `还有 ${dr} 章草稿，不会导出。` : ''}${dt ? `有 ${dt} 章改过但没有重新定稿。` : ''}</p>
-<div class="row"><button class="p" data-a="txt" ${f.length ? '' : 'disabled'}>下载全书（TXT）</button><button data-a="backup">下载备份</button><button data-a="restore">从备份恢复</button><input type="file" id="file" accept=".json,application/json" hidden></div>
+<div class="row"><button class="p" data-a="txt" ${f.length ? '' : 'disabled'}>下载全书（TXT）</button><button data-a="backup">下载备份</button><button data-a="restore">从备份恢复</button><input type="file" id="file" accept=".json,.txt,application/json,text/plain" hidden></div>
 <p class="dim">稿子只存在这台设备的这个浏览器里。清理浏览器数据会丢失，请常下载备份。换设备时，也用备份文件搬过去。</p>
 ${f.map(([c, i]) => `<div class="item"><h3>第 ${i + 1} 章 ${esc(c.title)}</h3><p class="dim">${esc(c.summary)}</p><button class="t" data-a="copy" data-i="${i}">复制这一章</button></div>`).join('')}
 <h2 style="margin-top:32px">我的书</h2>${index.map(x => `<div class="row"><button data-a="open" data-id="${esc(x.id)}" ${x.id === B.id ? 'disabled' : ''}>${esc(x.title)}${x.id === B.id ? '（正在写）' : ''}</button></div>`).join('')}<div class="row"><button data-a="newBook">新写一本</button><button class="d" data-a="delBook">删除正在写的这本</button></div>`; };
@@ -372,7 +373,13 @@ function draw() {
 }
 
 /* ---------- 操作 ---------- */
-const dl = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name.replace(/[\\/:*?"<>|]/g, ''); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+const phone = matchMedia('(pointer:coarse)').matches;
+const dl = async (name, text, type) => {
+  name = name.replace(/[\\/:*?"<>|]/g, '');
+  if (phone && navigator.canShare) {
+    const f = new File([text], type.includes('json') ? name.replace(/\.json$/, '.txt') : name, {type: 'text/plain'});
+    if (navigator.canShare({files: [f]})) { try { await navigator.share({files: [f]}); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  } const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
 const sure = {};                                 // 危险操作点两次
 const twice = (k, msg) => { if (sure[k] > Date.now()) { delete sure[k]; return true; } sure[k] = Date.now() + 6000; say(msg + ' 确定的话，6 秒内再点一次。'); return false; };
 const allIssues = () => [...scan(B.cur), ...B.chapters[B.cur].issues];
@@ -391,6 +398,7 @@ const A = {
   fix: d => { const x = d.k[0] === 'L' ? scan(B.cur)[+d.k.slice(1)] : B.chapters[B.cur].issues[+d.k.slice(1)]; if (x) doFix([x], c => { c.issues = c.issues.filter(y => y !== x); }); },
   fixAll: () => doFix(allIssues(), c => { c.issues = []; }),
   skip: d => { B.chapters[B.cur].issues.splice(+d.i, 1); save(); draw(); },
+  jump: () => $('#side').scrollIntoView({behavior: 'smooth', block: 'start'}),
   undo: () => { const c = B.chapters[B.cur]; [c.text, c.prev] = [c.prev, c.text]; c.dirty = c.final; c.issues = []; c.checked = false; save(); draw(); say('已经换回上一稿，再点一次可以换回来。'); },
   txt: () => { const bad = finals().find(([, i]) => scan(i).some(x => x.hard)); if (bad) return say(`第 ${bad[1] + 1} 章里有一句像是 AI 说的话，请先处理再导出。`, true);
     dl((B.title || '小说') + '.txt', '\ufeff' + `${B.title}\n\n` + finals().map(([c, i]) => `第${i + 1}章 ${c.title}\n\n${c.text}`).join('\n\n\n'), 'text/plain;charset=utf-8'); },
@@ -426,6 +434,7 @@ document.addEventListener('change', async e => {
   }
 });
 saveCfg(); draw();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
