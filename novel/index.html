@@ -59,6 +59,13 @@ label{display:block;font-weight:600;margin:14px 0 4px}
 #bar button{color:inherit;border-color:currentColor}
 #bar[hidden]{display:none}
 #text{min-height:62vh;font-size:1.05em;line-height:2}
+body.reading header{display:none}
+.rbar{position:sticky;top:0;z-index:4;background:var(--bg);border-bottom:1px solid var(--line);display:flex;gap:8px;padding:8px 0;margin-top:-18px}
+.rbar button{flex:none}.rbar select{flex:1;padding:6px 10px}
+.read{max-width:38em;margin:28px auto 0;font-size:var(--rfs);line-height:1.95}
+.read h1{font-size:1.35em;margin-bottom:1em}.read .tx{margin:0 0 .9em;text-indent:2em;overflow-wrap:anywhere;scroll-margin-top:76px}
+.read .row{font-size:var(--fs);margin-top:36px}
+.danger{margin-top:56px;border-top:1px solid var(--line);padding-top:16px}
 summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--main);font-weight:600}
 @media(max-width:1080px){.write{grid-template-columns:minmax(0,1fr) 320px}.write .chs{grid-column:1/-1;flex-direction:row;overflow-x:auto}.chs button{flex:none}}
 @media(max-width:760px){.jump{display:block}#text{min-height:56vh}.two,.three,.write{grid-template-columns:minmax(0,1fr)}.write .side{position:static;max-height:none}main{padding-top:18px}nav button{padding:10px 11px}}
@@ -78,10 +85,13 @@ const arr = x => Array.isArray(x) ? x : [];
 const str = x => typeof x === 'string' ? x : x == null ? '' : Array.isArray(x) ? x.map(str).join('；') : typeof x === 'object' ? Object.values(x).map(str).join('，') : String(x);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const URL_DS = 'https://api.deepseek.com';
-const CFG = Object.assign({key: '', writer: 'deepseek-v4-pro', len: 3000, live: true, fs: 18}, load('novel-cfg', {}));
-const saveCfg = () => { localStorage.setItem('novel-cfg', JSON.stringify(CFG)); document.documentElement.style.setProperty('--fs', CFG.fs + 'px'); };
+const CFG = Object.assign({key: '', writer: 'deepseek-v4-pro', len: 3000, live: true, fs: 18, rfs: 21}, load('novel-cfg', {}));
+const saveCfg = () => { localStorage.setItem('novel-cfg', JSON.stringify(CFG)); document.documentElement.style.setProperty('--fs', CFG.fs + 'px'); document.documentElement.style.setProperty('--rfs', CFG.rfs + 'px'); };
 const newBook = () => ({v: 1, id: uid(), title: '', idea: '', dirs: [], bible: null, ownDir: '', chapters: [], cur: 0, tokens: 0, backupAt: 0});
-let index = load('novel-index', []);          // [{id,title}]
+let index = load('novel-index', []);          // [{id,title,del?}]，del 是删除时间，30 天内可以找回
+const KEEP = 30 * 864e5;
+index = index.filter(x => { if (!x.del || Date.now() - x.del < KEEP) return true; localStorage.removeItem('novel-book-' + x.id); return false; });
+let delAt = 0;                                 // 删除确认框打开的时间
 let B = load('novel-book-' + localStorage.getItem('novel-cur'), null) || newBook();
 let tab = B.bible ? 'write' : 'idea', job = null, live = {}, liveCtl = null, liveTimer = 0, saveTimer = 0, msgTimer = 0, sideTimer = 0;
 
@@ -354,10 +364,23 @@ ${c.text ? `<label for="want">还想改什么？用自己的话说</label><texta
 const finals = () => B.chapters.map((c, i) => [c, i]).filter(([c]) => c.final);
 V.book = () => { const f = finals(), dr = B.chapters.filter(c => c.text && !c.final).length, dt = f.filter(([c]) => c.dirty).length, words = f.reduce((s, [c]) => s + c.text.replace(/\s/g, '').length, 0);
   return `<h1>${esc(B.title || '未命名的书')}</h1><p>已定稿 ${f.length} 章，约 ${words} 字。${dr ? `还有 ${dr} 章草稿，不会导出。` : ''}${dt ? `有 ${dt} 章改过但没有重新定稿。` : ''}</p>
-<div class="row"><button class="p" data-a="txt" ${f.length ? '' : 'disabled'}>下载全书（TXT）</button><button data-a="backup">下载备份</button><button data-a="restore">从备份恢复</button><input type="file" id="file" accept=".json,.txt,application/json,text/plain" hidden></div>
+<div class="row"><button class="p" data-a="read" ${readable().length ? '' : 'disabled'}>阅读全书</button><button data-a="txt" ${f.length ? '' : 'disabled'}>下载全书（TXT）</button><button data-a="backup">下载备份</button><button data-a="restore">从备份恢复</button><input type="file" id="file" accept=".json,.txt,application/json,text/plain" hidden></div>
 <p class="dim">稿子只存在这台设备的这个浏览器里。清理浏览器数据会丢失，请常下载备份。换设备时，也用备份文件搬过去。</p>
 ${f.map(([c, i]) => `<div class="item"><h3>第 ${i + 1} 章 ${esc(c.title)}</h3><p class="dim">${esc(c.summary)}</p><button class="t" data-a="copy" data-i="${i}">复制这一章</button></div>`).join('')}
-<h2 style="margin-top:32px">我的书</h2>${index.map(x => `<div class="row"><button data-a="open" data-id="${esc(x.id)}" ${x.id === B.id ? 'disabled' : ''}>${esc(x.title)}${x.id === B.id ? '（正在写）' : ''}</button></div>`).join('')}<div class="row"><button data-a="newBook">新写一本</button><button class="d" data-a="delBook">删除正在写的这本</button></div>`; };
+<h2 style="margin-top:32px">我的书</h2>${index.filter(x => !x.del).map(x => `<div class="row"><button data-a="open" data-id="${esc(x.id)}" ${x.id === B.id ? 'disabled' : ''}>${esc(x.title)}${x.id === B.id ? '（正在写）' : ''}</button></div>`).join('')}<div class="row"><button data-a="newBook">新写一本</button></div>
+${index.some(x => x.del) ? `<details><summary>最近删除（可以找回）</summary>${index.filter(x => x.del).map(x => `<div class="item"><p>${esc(x.title)} <span class="dim small">还会保留 ${Math.max(1, Math.ceil((x.del + KEEP - Date.now()) / 864e5))} 天</span></p><div class="row"><button class="t" data-a="undel" data-id="${esc(x.id)}">找回这本</button><button class="t d" data-a="purge" data-id="${esc(x.id)}">彻底删除</button></div></div>`).join('')}</details>` : ''}
+<div class="danger">${delAt ? `<div class="warn" id="delbox"><p><b>真的要删除《${esc(B.title || '未命名的书')}》吗？</b></p><p>里面有 ${readable().length} 章、约 ${readable().reduce((s, [c]) => s + c.text.replace(/\s/g, '').length, 0)} 字。删除后会在「最近删除」里保留 30 天，这段时间可以找回。</p><div class="row"><button class="p" data-a="delNo">不删，留着</button><button class="d" id="delOk" data-a="delBook" ${Date.now() < delAt + 3000 ? 'disabled' : ''}>确定删除</button></div></div>` : '<button class="t d" data-a="delAsk">删除正在写的这本</button>'}</div>`; };
+const readable = () => B.chapters.map((c, i) => [c, i]).filter(([c]) => c.text.trim());
+V.read = () => { const l = readable(), at = Math.max(0, l.findIndex(([c]) => B.read && c.id === B.read.id)), [c, i] = l[at] || [], nx = l[at + 1], pv = l[at - 1];
+  if (!c) return '<p>还没有可以读的章节。</p><button data-a="unread">返回</button>';
+  return `<div class="rbar"><button class="t" data-a="unread">返回</button><select id="rch" aria-label="目录">${l.map(([x, n]) => `<option value="${esc(x.id)}" ${x === c ? 'selected' : ''}>第 ${n + 1} 章 ${esc(x.title)}${x.final ? '' : '（草稿）'}</option>`).join('')}</select><button class="t" data-a="rfs" data-n="-2" aria-label="字小一点">小</button><button class="t" data-a="rfs" data-n="2" aria-label="字大一点">大</button></div>
+<article class="read"><h1>第 ${i + 1} 章 ${esc(c.title)}</h1>${c.text.split(/\n+/).map(x => x.trim()).filter(Boolean).map(x => `<p class="tx">${esc(x)}</p>`).join('')}
+<div class="row">${pv ? `<button data-a="rgo" data-id="${esc(pv[0].id)}">上一章</button>` : ''}${nx ? `<button class="p" data-a="rgo" data-id="${esc(nx[0].id)}">下一章</button>` : '<span class="dim">已经读到最新一章了。</span>'}<button data-a="go" data-i="${i}">去修改这一章</button></div></article>`; };
+const place = () => { const e = document.querySelectorAll('.tx')[B.read ? B.read.p : 0]; if (e && B.read && B.read.p) e.scrollIntoView(); else scrollTo(0, 0); };
+let readTimer = 0;
+addEventListener('scroll', () => { if (tab !== 'read' || readTimer) return; readTimer = setTimeout(() => { readTimer = 0; if (tab !== 'read' || !$('#rch')) return; const p = [...document.querySelectorAll('.tx')].findIndex(e => e.getBoundingClientRect().bottom > 80); B.read = {id: $('#rch').value, p: scrollY < 40 || p < 0 ? 0 : p}; save(); }, 250); }, {passive: true});
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+addEventListener('popstate', () => { if (tab === 'read') { tab = 'book'; draw(); scrollTo(0, 0); } });
 V.set = () => `<h1>设置</h1><div style="max-width:640px"><label for="key">DeepSeek key</label><input id="key" type="password" autocomplete="off" placeholder="sk-…" value="${esc(CFG.key)}"><p class="dim small">在 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">DeepSeek 开放平台</a>创建，要先充值。key 只存在这个浏览器里，不会放进备份文件。</p>
 <div class="row"><button class="p" data-a="test">试一下能不能用</button></div>
 <label for="writer">写正文用的模型</label><select id="writer"><option value="deepseek-v4-pro" ${CFG.writer === 'deepseek-v4-pro' ? 'selected' : ''}>V4 Pro（质量优先）</option><option value="deepseek-flash" ${CFG.writer === flash ? 'selected' : ''}>Flash（更便宜）</option></select>
@@ -367,10 +390,11 @@ V.set = () => `<h1>设置</h1><div style="max-width:640px"><label for="key">Deep
 <p class="dim small" style="margin-top:16px">这本书已经用了 ${B.tokens.toLocaleString()} 个 token（DeepSeek 按这个数量收费）。你写的想法和正文会发给 DeepSeek 处理。</p></div>`;
 function draw() {
   $('#bt').textContent = B.title ? `《${B.title}》` : '小说写作助手';
-  $('#nav').innerHTML = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" ${tab === k ? 'aria-current="page"' : ''}>${l}</button>`).join('');
+  $('#nav').innerHTML = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" ${(tab === 'read' ? 'book' : tab) === k ? 'aria-current="page"' : ''}>${l}</button>`).join('');
   const w = $('#want') ? $('#want').value : '';
-  $('#m').innerHTML = (CFG.key || tab === 'set' ? '' : '<div class="warn">第一次用，请先填 DeepSeek key。<button class="t" data-a="tab" data-v="set">去设置</button></div>') + V[tab]();
+  $('#m').innerHTML = (CFG.key || tab === 'set' || tab === 'read' ? '' : '<div class="warn">第一次用，请先填 DeepSeek key。<button class="t" data-a="tab" data-v="set">去设置</button></div>') + V[tab]();
   if (w && $('#want')) $('#want').value = w;
+  document.body.classList.toggle('reading', tab === 'read'); if (tab === 'read') place();
 }
 
 /* ---------- 操作 ---------- */
@@ -385,8 +409,12 @@ const sure = {};                                 // 危险操作点两次
 const twice = (k, msg) => { if (sure[k] > Date.now()) { delete sure[k]; return true; } sure[k] = Date.now() + 6000; say(msg + ' 确定的话，6 秒内再点一次。'); return false; };
 const allIssues = () => [...scan(B.cur), ...B.chapters[B.cur].issues];
 const A = {
-  tab: d => { clearLive(); tab = d.v; draw(); scrollTo(0, 0); },
-  go: d => { if (job) return say('请等 AI 做完再换章节。'); clearLive(); B.cur = +d.i; tab = 'write'; save(); draw(); scrollTo(0, 0); },
+  tab: d => { delAt = 0; clearLive(); tab = d.v; draw(); scrollTo(0, 0); },
+  go: d => { if (job) return say('请等 AI 做完再换章节。'); clearLive(); B.cur = +d.i; const rd = tab === 'read'; tab = 'write'; if (rd) history.back(); save(); draw(); scrollTo(0, 0); },
+  read: () => { clearLive(); const l = readable(); if (!l.length) return; if (!B.read || !l.some(([c]) => c.id === B.read.id)) B.read = {id: l[0][0].id, p: 0}; delAt = 0; tab = 'read'; history.pushState({read: 1}, ''); draw(); },
+  unread: () => history.back(),
+  rgo: d => { clearTimeout(readTimer); readTimer = 0; B.read = {id: d.id, p: 0}; save(); draw(); },
+  rfs: d => { CFG.rfs = Math.min(33, Math.max(17, CFG.rfs + +d.n)); saveCfg(); place(); },
   dirs: () => B.idea.trim().length < 8 ? say('先写几句想法吧。') : doDirs(),
   bible: d => { if (B.bible && !twice('bible', '重新选方向会换掉现在的设定，已经写的章节会保留。')) return; doBible(+d.i); },
   ownDir: () => { if (!(B.ownDir || '').trim()) return say('先写一句你想要的方向。'); A.bible({i: -1}); },
@@ -410,9 +438,14 @@ const A = {
   copy: async d => { const c = B.chapters[+d.i], t = `第${+d.i + 1}章 ${c.title}\n\n${c.text}`; try { await navigator.clipboard.writeText(t); say('复制好了。'); } catch { dl(`第${+d.i + 1}章.txt`, '\ufeff' + t, 'text/plain;charset=utf-8'); } },
   backup: () => dl(`${B.title || '小说'}-备份.json`, JSON.stringify({app: 'novel-assistant', book: B}), 'application/json'),
   restore: () => $('#file').click(),
-  open: d => { if (job) return say('请等 AI 做完再换书。'); saveNow(); const b = load('novel-book-' + d.id, null); if (!b) return say('这本书打不开了。'); clearLive(); live = {}; B = b; tab = B.bible ? 'write' : 'idea'; saveNow(); draw(); },
-  newBook: () => { if (job) return say('请等 AI 做完再新写一本。'); saveNow(); clearLive(); live = {}; B = newBook(); tab = 'idea'; saveNow(); draw(); },
-  delBook: () => { if (job) return say('请等 AI 做完。'); if (!twice('book', `要删除《${B.title || '未命名的书'}》，删了就找不回来。`)) return; localStorage.removeItem('novel-book-' + B.id); index = index.filter(x => x.id !== B.id); const nx = index[0] && load('novel-book-' + index[0].id, null); live = {}; B = nx || newBook(); tab = B.bible ? 'write' : 'idea'; saveNow(); draw(); },
+  open: d => { if (job) return say('请等 AI 做完再换书。'); delAt = 0; saveNow(); const b = load('novel-book-' + d.id, null); if (!b) return say('这本书打不开了。'); clearLive(); live = {}; B = b; tab = B.bible ? 'write' : 'idea'; saveNow(); draw(); },
+  newBook: () => { if (job) return say('请等 AI 做完再新写一本。'); delAt = 0; saveNow(); clearLive(); live = {}; B = newBook(); tab = 'idea'; saveNow(); draw(); },
+  delAsk: () => { if (job) return say('请等 AI 做完。'); const at = delAt = Date.now(); draw(); $('#delbox').scrollIntoView({block: 'center'}); setTimeout(() => { if (delAt === at && $('#delOk')) $('#delOk').disabled = false; }, 3000); },
+  delNo: () => { delAt = 0; draw(); },
+  delBook: () => { if (job) return say('请等 AI 做完。'); if (!delAt || Date.now() < delAt + 2900) return; delAt = 0; saveNow(); const t = B.title || '未命名的书'; index.find(x => x.id === B.id).del = Date.now();
+    const nx = index.filter(x => !x.del).map(x => load('novel-book-' + x.id, null)).find(Boolean); clearLive(); live = {}; B = nx || newBook(); saveNow(); draw(); scrollTo(0, 0); say(`《${t}》已删除。想找回的话，在本页「最近删除」里。`, true); },
+  undel: d => { if (job) return say('请等 AI 做完再找回。'); const x = index.find(x => x.id === d.id); if (!x) return; delete x.del; A.open(d); say(`《${x.title}》找回来了。`); },
+  purge: d => { const x = index.find(x => x.id === d.id); if (!x || !twice('purge' + d.id, `《${x.title}》彻底删除后就找不回来了。`)) return; localStorage.removeItem('novel-book-' + d.id); index = index.filter(y => y !== x); saveNow(); draw(); say('已经彻底删除。'); },
   test: async () => { if (!CFG.key) return say('先填 key。'); say('正在试……', true); try { const r = await fetch(URL_DS + '/models', {headers: {Authorization: 'Bearer ' + CFG.key}}); say(r.ok ? '可以用了。' : whyHttp(r.status), !r.ok); } catch { say('连不上 DeepSeek，请检查网络。', true); } },
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) A[b.dataset.a](b.dataset); });
@@ -433,11 +466,12 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', async e => {
   const t = e.target;
-  if (t.id === 'writer') { CFG.writer = t.value; saveCfg(); } else if (t.id === 'len') { CFG.len = +t.value; saveCfg(); } else if (t.id === 'fs') { CFG.fs = +t.value; saveCfg(); } else if (t.id === 'lv') { CFG.live = t.value === '1'; saveCfg(); }
+  if (t.id === 'rch') A.rgo({id: t.value});
+  else if (t.id === 'writer') { CFG.writer = t.value; saveCfg(); } else if (t.id === 'len') { CFG.len = +t.value; saveCfg(); } else if (t.id === 'fs') { CFG.fs = +t.value; saveCfg(); } else if (t.id === 'lv') { CFG.live = t.value === '1'; saveCfg(); }
   else if (t.id === 'file' && t.files[0]) {
     if (job) return say('请等 AI 做完再恢复。');
     try { const j = JSON.parse(await t.files[0].text()), k = j && j.app === 'novel-assistant' && j.book; if (!k || !Array.isArray(k.chapters)) throw 0; saveNow();
-      const n = newBook(); B = {...n, ...k, id: n.id, chapters: k.chapters.map(c => ({...newCh(), ...c}))}; if (index.some(x => x.title === B.title)) B.title += '（恢复）'; tab = 'book'; saveNow(); draw(); say('恢复好了，原来的书没有动。'); }
+      const n = newBook(); B = {...n, ...k, id: n.id, chapters: k.chapters.map(c => ({...newCh(), ...c}))}; if (index.some(x => !x.del && x.title === B.title)) B.title += '（恢复）'; tab = 'book'; saveNow(); draw(); say('恢复好了，原来的书没有动。'); }
     catch { say('这个文件不是本助手的备份。', true); }
   }
 });
