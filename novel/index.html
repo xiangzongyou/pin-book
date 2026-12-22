@@ -383,6 +383,7 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 addEventListener('popstate', () => { if (tab === 'read') { tab = 'book'; draw(); scrollTo(0, 0); } });
 V.set = () => `<h1>设置</h1><div style="max-width:640px"><label for="key">DeepSeek key</label><input id="key" type="password" autocomplete="off" placeholder="sk-…" value="${esc(CFG.key)}"><p class="dim small">在 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">DeepSeek 开放平台</a>创建，要先充值。key 只存在这个浏览器里，不会放进备份文件。</p>
 <div class="row"><button class="p" data-a="test">试一下能不能用</button></div>
+<details><summary>给家人用（对方不用填 key）</summary><p>先在上面填好 key，再复制专属链接发给家人。对方点开一次，key 就自动存好了。</p><p class="dim small">链接里带着你的 key，拿到链接的人都能用你的余额，所以只发给本人，不要发到群里。建议单独建一个 key，万一泄露，在 DeepSeek 后台删掉它就行。</p><div class="row"><button data-a="invite">复制专属链接</button></div><input id="inv" readonly hidden aria-label="专属链接"></details>
 <label for="writer">写正文用的模型</label><select id="writer"><option value="deepseek-v4-pro" ${CFG.writer === 'deepseek-v4-pro' ? 'selected' : ''}>V4 Pro（质量优先）</option><option value="deepseek-flash" ${CFG.writer === flash ? 'selected' : ''}>Flash（更便宜）</option></select>
 <label for="len">每章大约多少字</label><select id="len">${[2000, 2500, 3000, 4000].map(x => `<option ${+CFG.len === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
 <label for="fs">字号</label><select id="fs">${[[16, '标准'], [18, '大'], [21, '特大']].map(([v, l]) => `<option value="${v}" ${+CFG.fs === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -408,6 +409,18 @@ const dl = async (name, text, type) => {
 const sure = {};                                 // 危险操作点两次
 const twice = (k, msg) => { if (sure[k] > Date.now()) { delete sure[k]; return true; } sure[k] = Date.now() + 6000; say(msg + ' 确定的话，6 秒内再点一次。'); return false; };
 const allIssues = () => [...scan(B.cur), ...B.chapters[B.cur].issues];
+const HOME = location.protocol === 'https:' ? location.origin + location.pathname : 'https://xiangzongyou.com/pin-book/novel/';
+const wechat = /MicroMessenger/i.test(navigator.userAgent);
+function takeKey() {                            // 专属链接 #key=…：存进这个浏览器，再从地址栏抹掉
+  if (!location.hash.startsWith('#key=')) return;
+  if (wechat) return say('请点右上角的「…」，选「在浏览器打开」，不要在微信里写。', true);   // 微信里的存储和浏览器不通，链接要原样带过去
+  let k = ''; try { k = decodeURIComponent(location.hash.slice(5)).trim(); } catch { }
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!/^[\w-]{10,200}$/.test(k)) return say('这个链接不完整，请让家人重新发一次。', true);
+  if (CFG.key && CFG.key !== k) return say('这里已经有一个 key 了，没有换。想换的话，先到「设置」清空原来的，再点一次链接。', true);
+  CFG.key = k; saveCfg(); draw(); say('已经准备好了，直接写想法吧。');
+}
+addEventListener('hashchange', takeKey);
 const A = {
   tab: d => { delAt = 0; clearLive(); tab = d.v; draw(); scrollTo(0, 0); },
   go: d => { if (job) return say('请等 AI 做完再换章节。'); clearLive(); B.cur = +d.i; const rd = tab === 'read'; tab = 'write'; if (rd) history.back(); save(); draw(); scrollTo(0, 0); },
@@ -446,6 +459,7 @@ const A = {
     const nx = index.filter(x => !x.del).map(x => load('novel-book-' + x.id, null)).find(Boolean); clearLive(); live = {}; B = nx || newBook(); saveNow(); draw(); scrollTo(0, 0); say(`《${t}》已删除。想找回的话，在本页「最近删除」里。`, true); },
   undel: d => { if (job) return say('请等 AI 做完再找回。'); const x = index.find(x => x.id === d.id); if (!x) return; delete x.del; A.open(d); say(`《${x.title}》找回来了。`); },
   purge: d => { const x = index.find(x => x.id === d.id); if (!x || !twice('purge' + d.id, `《${x.title}》彻底删除后就找不回来了。`)) return; localStorage.removeItem('novel-book-' + d.id); index = index.filter(y => y !== x); saveNow(); draw(); say('已经彻底删除。'); },
+  invite: async () => { if (!CFG.key) return say('先在上面填 key。'); const u = HOME + '#key=' + encodeURIComponent(CFG.key); try { await navigator.clipboard.writeText(u); say('链接复制好了，只发给本人。'); } catch { const i = $('#inv'); i.hidden = false; i.value = u; i.select(); say('请长按下面的链接来复制。'); } },
   test: async () => { if (!CFG.key) return say('先填 key。'); say('正在试……', true); try { const r = await fetch(URL_DS + '/models', {headers: {Authorization: 'Bearer ' + CFG.key}}); say(r.ok ? '可以用了。' : whyHttp(r.status), !r.ok); } catch { say('连不上 DeepSeek，请检查网络。', true); } },
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) A[b.dataset.a](b.dataset); });
@@ -475,7 +489,7 @@ document.addEventListener('change', async e => {
     catch { say('这个文件不是本助手的备份。', true); }
   }
 });
-saveCfg(); draw();
+saveCfg(); draw(); takeKey();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
