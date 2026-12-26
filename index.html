@@ -1249,7 +1249,7 @@ async function checkPhoto(f, one) {
   out.onclick = async ev => {
     const o = ev.target.closest('[data-open]'); if (o) return openPin(o.dataset.open);
     const bx = ev.target.closest('[data-box]'); if (bx) { const it = items[+bx.dataset.box], nb = await cropper(ph.c, it.box); if (!nb) return; it.whole = false; await setBox(it, nb); it.match = null; it.note = ''; await search(it); return confirm(it); }
-    const w = ev.target.closest('[data-wish]'); if (w) { w.disabled = true; return addWish({...items[+w.dataset.wish], note: ''}); }
+    const w = ev.target.closest('[data-wish]'); if (w) { const it = items[+w.dataset.wish]; w.disabled = true; return addWish({...it, name: it.name || (it.nameZh ? '' : L('待填写', 'Untitled')), note: ''}); }
     const t = ev.target.closest('[data-take]'); if (t) {
       const it = items[+t.dataset.take]; t.disabled = true;
       try { const id = await upload(it.blob); if (!id) { t.disabled = false; return; }
