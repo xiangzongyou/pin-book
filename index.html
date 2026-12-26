@@ -72,7 +72,7 @@ main{max-width:1000px;margin:0 auto;padding:16px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .warn{color:var(--red2);font-weight:800;font-size:14px}.good{color:var(--ok);font-weight:800}
 .src{font-size:13px}.src a{overflow-wrap:anywhere}
-.big.alt{background:var(--soft);color:inherit;min-height:52px;margin-top:4px}.det.chk{grid-template-columns:110px minmax(0,1fr)}.det.chk>div:first-child img{width:110px;height:110px}.chk p{margin:4px 0 8px}.chk .row{margin-top:6px}.chk .row button{min-height:38px;padding:0 14px;font-size:14px}.chk .nearby{grid-column:1/-1}.nearby>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px;margin-top:6px}
+.big.alt{text-decoration:none;background:var(--soft);color:inherit;min-height:52px;margin-top:4px}.det.chk{grid-template-columns:110px minmax(0,1fr)}.det.chk>div:first-child img{width:110px;height:110px}.chk p{margin:4px 0 8px}.chk .row{margin-top:6px}.chk .row button{min-height:38px;padding:0 14px;font-size:14px}.chk .nearby{grid-column:1/-1}.nearby>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px;margin-top:6px}
 .nearby button{display:block;height:auto;padding:6px;border-radius:12px;text-align:center;font-size:12px;font-weight:600;line-height:1.3;min-width:0}.det.chk .nearby img{width:100%;height:84px}.nearby span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .mine{display:flex;align-items:center;gap:10px;height:auto;width:100%;padding:8px;border-radius:14px;text-align:left;white-space:normal}.det.chk .mine img{width:84px;height:84px;flex:none}
 .det .adj{min-height:34px;font-size:13px;padding:0 10px;margin-top:6px;width:110px}
@@ -170,7 +170,8 @@ nav button.on{color:var(--red2)}
   <p class="muted" data-en="While trading, snap the other person's pins (one pin or a whole lanyard) and see the closest pins in your collection, then AI confirms whether one is the same.">交换时拍下对方的 pin（一枚或一整条挂绳都行），先列出收藏里最像的几枚，再由 AI 确认是不是同款。</p>
   <label class="big"><input id="chkOne" type="file" accept="image/*" class="hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span data-en="Check one pin">查一枚 pin</span></label>
   <p class="muted" data-en="Put the pin in the middle and fill most of the picture.">让 pin 在画面正中，尽量拍大一点。</p>
-  <label class="big alt"><input id="chkFile" type="file" accept="image/*" class="hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span data-en="Check several pins (board or lanyard)">查好几枚（一板或一条挂绳）</span></label>
+  <a class="big alt" id="chkClaude" href="https://claude.ai/artifact/AP3UxfSfaX9LWEF6NNizZC" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="4"/></svg><span data-en="Many pins: let Claude check">一堆 pin：交给 Claude 识别</span></a>
+  <p class="muted" data-en="Opens Claude (sign in once), then take the photo there. Uses your Claude plan, not DeepSeek.">会打开 Claude 页面（第一次要登录），在那里拍照。用你的 Claude 订阅额度，不经过 DeepSeek。</p>
   <div id="chkOut"></div>
 </section>
 
@@ -1207,7 +1208,7 @@ async function candidateSheet(pins) {
 const samePrompt = (n, whole) => `Image 1 is a Disney trading pin photographed just now${whole ? '; if other pins are visible at the edges, only the one in the middle counts' : ''}. Image 2 is a sheet of ${n} numbered pins from my collection.
 Is the pin in image 1 exactly the same pin as one of the numbered ones? Same pin means the same design and artwork, not merely the same character: watch for a different pose, expression, text or enamel colours. The pin may be rotated, tilted or partly covered, and lighting, glare or white balance may shift its colours; ignore those.
 Reply in JSON only: {"match":the number or null,"sure":0.0 to 1.0,"note":"${L('一句中文，说明哪里相同或不同', 'one short English sentence on what matches or differs')}"}`;
-for (const el of ['#chkOne', '#chkFile']) $(el).addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) checkPhoto(f, el === '#chkOne'); });
+$('#chkOne').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) checkPhoto(f, true); });
 // one: a close-up of a single pin in the middle, so no framing is needed; otherwise every pin in the photo is framed first.
 async function checkPhoto(f, one) {
   const out = $('#chkOut'), run = ++chkRun, live = () => run === chkRun, MAX = 12;
