@@ -72,6 +72,9 @@ main{max-width:1000px;margin:0 auto;padding:16px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .warn{color:var(--red2);font-weight:800;font-size:14px}.good{color:var(--ok);font-weight:800}
 .src{font-size:13px}.src a{overflow-wrap:anywhere}
+.big.alt{background:var(--soft);color:inherit;min-height:52px;margin-top:4px}.det.chk{grid-template-columns:110px minmax(0,1fr)}.det.chk>div:first-child img{width:110px;height:110px}.chk p{margin:4px 0 8px}.chk .row{margin-top:6px}.chk .row button{min-height:38px;padding:0 14px;font-size:14px}.chk .nearby{grid-column:1/-1}.nearby>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px;margin-top:6px}
+.nearby button{display:block;height:auto;padding:6px;border-radius:12px;text-align:center;font-size:12px;font-weight:600;line-height:1.3;min-width:0}.det.chk .nearby img{width:100%;height:84px}.nearby span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.mine{display:flex;align-items:center;gap:10px;height:auto;width:100%;padding:8px;border-radius:14px;text-align:left;white-space:normal}.det.chk .mine img{width:84px;height:84px;flex:none}
 .det .adj{min-height:34px;font-size:13px;padding:0 10px;margin-top:6px;width:110px}
 .sum{position:sticky;top:0;z-index:3;background:var(--card);border:1.5px solid var(--line);border-radius:18px;padding:10px 12px;margin:12px 0;box-shadow:0 6px 16px rgba(0,0,0,.06)}
 .sumh{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.sumh b{font-size:18px;margin-right:4px}
@@ -164,8 +167,10 @@ nav button.on{color:var(--red2)}
 
 <section id="v-check" class="view hide">
   <h2 data-en="Do I have this one?">我有这枚吗？</h2>
-  <p class="muted" data-en="While trading, snap the other person's pins (one pin or a whole lanyard) and see right away which ones you already own.">交换时拍下对方的 pin（一枚或一整条挂绳都行），马上告诉你哪些已经收藏过。</p>
-  <label class="big"><input id="chkFile" type="file" accept="image/*" class="hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span data-en="Snap the pin to check">拍下要查的 pin</span></label>
+  <p class="muted" data-en="While trading, snap the other person's pins (one pin or a whole lanyard) and see the closest pins in your collection, then AI confirms whether one is the same.">交换时拍下对方的 pin（一枚或一整条挂绳都行），先列出收藏里最像的几枚，再由 AI 确认是不是同款。</p>
+  <label class="big"><input id="chkOne" type="file" accept="image/*" class="hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span data-en="Check one pin">查一枚 pin</span></label>
+  <p class="muted" data-en="Put the pin in the middle and fill most of the picture.">让 pin 在画面正中，尽量拍大一点。</p>
+  <label class="big alt"><input id="chkFile" type="file" accept="image/*" class="hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span data-en="Check several pins (board or lanyard)">查好几枚（一板或一条挂绳）</span></label>
   <div id="chkOut"></div>
 </section>
 
@@ -860,6 +865,7 @@ function setTab(t) {
   S.tab = t;
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('hide', v.id !== 'v-' + t));
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  if (t === 'check' && S.ready && S.pins.length) setTimeout(() => lookup().then(m => m.ready()).then(() => loadVectors()).catch(() => {}), 400);   // warm up before the photo is taken
   if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t);
   window.scrollTo(0, 0);
 }
@@ -1153,7 +1159,138 @@ $('#manualAdd').addEventListener('click', () => {
   };
 });
 
-/* ---------- check (do I own it?) ---------- */
+/* ---------- check (do I own it?) ----------
+   1. frame the pins in the photo, 2. find the most similar photos in the collection on the device (lookup.js),
+   3. let the AI say whether one of them is the same pin. Without a key or a connection, step 2 still works. */
+let LK = null, VEC = null, vecBusy = null, chkRun = 0;
+const lookup = () => LK ||= import('./lookup.js').catch(e => { LK = null; throw e; });
+const VKEY = 'pin-vectors-v1';
+// Picture vectors for every saved pin: device copy, then vec.bin from the data repository, then computed here for new pins.
+function loadVectors(onStep) {
+  return vecBusy ||= (async () => {
+    const m = await lookup(), need = () => S.pins.map(p => p.img).filter(id => id && !VEC.has(id));
+    let changed = false;
+    if (!VEC) {
+      VEC = new Map();
+      try { const c = await caches.open(IMGC), r = await c.match(ckey(VKEY)); if (r) VEC = m.decode(await r.arrayBuffer()); } catch {}
+    }
+    if (need().length) {
+      try { const r = await gh('contents/vec.bin', {accept: 'application/vnd.github.raw+json'}); for (const [k, v] of m.decode(await r.arrayBuffer())) if (!VEC.has(k)) { VEC.set(k, v); changed = true; } } catch (e) { console.warn('vec.bin', e); }
+    }
+    const todo = need(), total = todo.length; let done = 0;
+    const worker = async () => { while (todo.length) { const id = todo.shift();
+      try { const b = await getBlob(id); if (b) { const bmp = await createImageBitmap(b); VEC.set(id, m.pack((await m.embed(bmp))[0])); bmp.close(); changed = true; } } catch (e) { console.warn('vector', id, e); }
+      onStep?.(++done, total); } };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    if (changed) { const live = new Set(S.pins.map(p => p.img)); for (const k of [...VEC.keys()]) if (!live.has(k)) VEC.delete(k); try { const c = await caches.open(IMGC); await c.put(ckey(VKEY), new Response(m.encode(VEC))); } catch {} }
+    return VEC;
+  })().finally(() => { vecBusy = null; });
+}
+// Pins whose text shares the rarest words with the AI's guess. Catches pins the picture search ranks low.
+function textNear(g, n) {
+  const words = [...new Set(norm([g.name, g.nameZh, g.series, g.desc, ...(g.characters || []), ...(g.tags || []), ...(g.keywords || [])].join(' ')).split(' ').filter(w => w.length > 1))];
+  const sets = S.pins.map(p => new Set(hay(p).split(' '))), N = S.pins.length;
+  const idf = words.map(w => { const d = sets.reduce((a, s) => a + s.has(w), 0); return d ? Math.log(N / d) : 0; });
+  return S.pins.map((p, i) => ({p, s: words.reduce((a, w, j) => a + (sets[i].has(w) ? idf[j] : 0), 0)})).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.p);
+}
+// One picture with numbered photos of my pins, so the AI compares them all in one call.
+async function candidateSheet(pins) {
+  const W = 230, H = 250, c = document.createElement('canvas'); c.width = Math.min(5, pins.length) * W; c.height = Math.ceil(pins.length / 5) * H;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  await Promise.all(pins.map(async (p, i) => {
+    const px = i % 5 * W, py = (i / 5 | 0) * H, b = await getBlob(p.img);
+    if (b) { const m = await createImageBitmap(b), k = Math.min(222 / m.width, 218 / m.height); x.drawImage(m, px + 4, py + 28, m.width * k, m.height * k); m.close(); }
+    x.fillStyle = '#d00'; x.font = 'bold 22px sans-serif'; x.fillText(String(i + 1), px + 4, py + 22);
+  }));
+  return toJpeg(c, .88);
+}
+const samePrompt = (n, whole) => `Image 1 is a Disney trading pin photographed just now${whole ? '; if other pins are visible at the edges, only the one in the middle counts' : ''}. Image 2 is a sheet of ${n} numbered pins from my collection.
+Is the pin in image 1 exactly the same pin as one of the numbered ones? Same pin means the same design and artwork, not merely the same character: watch for a different pose, expression, text or enamel colours. The pin may be rotated, tilted or partly covered, and lighting, glare or white balance may shift its colours; ignore those.
+Reply in JSON only: {"match":the number or null,"sure":0.0 to 1.0,"note":"${L('一句中文，说明哪里相同或不同', 'one short English sentence on what matches or differs')}"}`;
+for (const el of ['#chkOne', '#chkFile']) $(el).addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) checkPhoto(f, el === '#chkOne'); });
+// one: a close-up of a single pin in the middle, so no framing is needed; otherwise every pin in the photo is framed first.
+async function checkPhoto(f, one) {
+  const out = $('#chkOut'), run = ++chkRun, live = () => run === chkRun, MAX = 12;
+  if (!S.pins.length) { out.innerHTML = `<p class="warn">${L('收藏里还没有 pin，先去「录入」。', 'Your collection is empty. Add some pins first.')}</p>`; return; }
+  let step = L('正在找照片里的 pin…', 'Finding the pins in the photo…'), items = [];
+  const near9 = it => (it.near || []).slice(0, 9);
+  const draw = () => { if (!live()) return; out.innerHTML = (step ? `<div class="work">${esc(step)}</div>` : '') + items.map((it, i) => `<div class="det chk"><div><img src="${esc(it.url)}" alt=""><button class="adj" data-box="${i}">${L('调整框', 'Adjust box')}</button></div><div>
+      ${it.state === 'own' ? `<p class="good">${L('已经有了 ✓', 'You own it ✓')}</p><button class="mine" data-open="${esc(it.match.id)}">${pic(it.match.img)}<span>${esc(nm(it.match))}<br><small>×${esc(it.match.qty || 1)}</small></span></button>`
+        : it.state === 'maybe' ? `<p class="warn">${L('可能有，请对比一下', 'Maybe: please compare')}</p><button class="mine" data-open="${esc(it.match.id)}">${pic(it.match.img)}<span>${esc(nm(it.match))}<br><small>×${esc(it.match.qty || 1)}</small></span></button>`
+        : it.state === 'no' ? `<p class="warn">${L('没找到同款', 'No matching pin found')}</p>`
+        : it.state === 'look' ? `<p class="warn">${L('AI 没有确认，请自己看下面最像的几枚', 'Not confirmed by AI: please compare with the closest pins below')}</p>`
+        : it.state === 'ask' ? `<p class="muted">${L('AI 确认中，可以先看下面…', 'AI is confirming. Have a look below meanwhile…')}</p>` : `<p class="muted">${L('查找中…', 'Searching…')}</p>`}
+      ${it.note ? `<p class="muted">${esc(it.note)}</p>` : ''}
+      ${it.state === 'no' || it.state === 'look' ? `<div class="row"><button class="y" data-wish="${i}">${L('加入心愿单', 'Add to wishlist')}</button><button class="pri" data-take="${i}">${L('换到了，加入收藏', 'Got it! Add to collection')}</button></div>` : ''}</div>
+      ${near9(it).length && it.state !== 'own' ? `<div class="nearby"><b>${L('收藏里最像的', 'Closest in my collection')}</b><div>${near9(it).map(p => `<button data-open="${esc(p.id)}">${pic(p.img)}<span>${esc(nm(p))}</span></button>`).join('')}</div></div>` : ''}</div>`).join(''); };
+  const setBox = async (it, box) => { it.box = box; it.blob = await cropBlob(ph, box); if (it.url) URL.revokeObjectURL(it.url); it.url = URL.createObjectURL(it.blob); };
+  const fields = t => { const c = clean(t); return {...c, keywords: arr(t.keywords), confidence: Math.min(c.confidence || .3, .4)}; };
+  const search = async it => {
+    it.state = 'find'; it.near = [];
+    if (vec) { const bmp = await createImageBitmap(it.blob), q = []; for (const z of it.whole ? [1, .8, .62, .48] : [1]) q.push(...await m.embed(bmp, m.ANGLES, z)); bmp.close();
+      const byImg = new Map(S.pins.map(p => [p.img, p])); it.near = m.rank(q, vec, [...byImg.keys()]).slice(0, 20).map(r => byImg.get(r.id)); }
+    draw();
+  };
+  const confirm = async it => {
+    if (!aiOn()) { it.state = 'look'; it.note = ''; return draw(); }
+    const text = it.name || it.nameZh ? textNear(it, 6) : [], cands = [...new Set([...it.near.slice(0, 14), ...text, ...it.near.slice(14)])].slice(0, 20);
+    if (!cands.length) { it.state = 'look'; return draw(); }
+    it.state = 'ask'; draw();
+    try {
+      const v = await ai(samePrompt(cands.length, it.whole), {images: [it.blob, await candidateSheet(cands)]});
+      if (!v || !('match' in v) || (v.match != null && !cands[Number(v.match) - 1])) throw err('invalid_json');
+      const hit = v.match == null ? null : cands[Number(v.match) - 1], sure = Number(v.sure);
+      it.match = hit || null; it.state = !hit ? 'no' : sure >= .75 ? 'own' : 'maybe'; it.note = String(v?.note || '');
+    } catch (e) { it.state = 'look'; it.note = why(e); }
+    draw();
+  };
+  const all = async (list, fn, n = 4) => { const q = list.slice(); await Promise.all(Array.from({length: n}, async () => { while (q.length && live()) await fn(q.shift()); })); };
+  let ph, m, vec = null;
+  out.onclick = async ev => {
+    const o = ev.target.closest('[data-open]'); if (o) return openPin(o.dataset.open);
+    const bx = ev.target.closest('[data-box]'); if (bx) { const it = items[+bx.dataset.box], nb = await cropper(ph.c, it.box); if (!nb) return; it.whole = false; await setBox(it, nb); it.match = null; it.note = ''; await search(it); return confirm(it); }
+    const w = ev.target.closest('[data-wish]'); if (w) { w.disabled = true; return addWish({...items[+w.dataset.wish], note: ''}); }
+    const t = ev.target.closest('[data-take]'); if (t) {
+      const it = items[+t.dataset.take]; t.disabled = true;
+      try { const id = await upload(it.blob); if (!id) { t.disabled = false; return; }
+        const pin = {name: it.name || L('待填写', 'Untitled'), nameZh: it.nameZh || '', characters: it.characters || [], series: it.series || '', year: it.year || '', edition: it.edition || '', origin: it.origin || '', tags: it.tags || [], desc: it.desc || '', qty: 1, trade: false, notes: '', img: id, created: Date.now(), confidence: confOf(it), verified: null}, ref = base.collection('pins').doc();
+        await ref.set(pin); toast(L('已加入收藏', 'Added to collection')); it.state = 'own'; it.match = {...pin, id: ref.id}; it.note = L('刚刚加入', 'Just added'); draw(); } catch (err) { t.disabled = false; toast(why(err)); }
+    }
+  };
+  draw(); out.scrollIntoView({behavior: 'smooth', block: 'start'});
+  try {
+    ph = await readPhoto(f);
+    const eng = (async () => { m = await lookup(); await m.ready(); vec = await loadVectors((d, n) => { if (n > 20 && live()) { step = L(`第一次使用，正在整理收藏图片 ${d}/${n}…`, `First use: preparing your photos ${d}/${n}…`); draw(); } }); })().catch(err => { console.warn('lookup', err); vec = null; });
+    let boxes = one ? null : findPins(ph), named = null;
+    if (!one && !boxes && aiOn()) { try { const r = await ai(detectPrompt(), {images: [ph.send, ph.grid]}); named = (Array.isArray(r?.pins) ? r.pins : []).slice(0, MAX); boxes = named.map(x => locate(ph, x.box)); } catch (err) { console.warn('detect', err); named = null; } }
+    const whole = !boxes?.length; if (whole) { boxes = [[0, 0, 1, 1]]; named = null; }
+    if (boxes.length > MAX) { const big = boxes.slice().sort((p, q) => (q[2] - q[0]) * (q[3] - q[1]) - (p[2] - p[0]) * (p[3] - p[1])).slice(0, MAX); boxes = boxes.filter(b => big.includes(b)); toast(L(`一次最多查 ${MAX} 枚，先查最大的 ${MAX} 枚`, `Checking the ${MAX} largest pins`), 4000); }
+    const make = async (box, t) => { const it = {...(t ? fields(t) : {}), state: 'find', near: [], whole}; await setBox(it, box); return it; };
+    items = await Promise.all(boxes.map((b, i) => make(named || whole ? b : padBox(b, .04), named?.[i])));
+    step = L('正在和你的收藏比对图片…', 'Comparing pictures with your collection…'); draw();
+    const naming = named || !aiOn() ? null : (async () => { const sh = (await contactSheets(ph, boxes))[0], r = await ai(tilePrompt(1, boxes.length), {images: [sh.blob]}); return {sh, tiles: Array.isArray(r?.tiles) ? r.tiles : []}; })().catch(err => { console.warn('naming', err); return null; });
+    await eng; if (!live()) return;
+    if (!vec) toast(L('看图查找没能启动，只能按名字找', 'Picture search could not start; matching by name only'), 5000);
+    await all(items, search, 2);
+    if (aiOn()) { step = L('AI 正在确认…', 'AI is confirming…'); draw(); }
+    const nr = await naming; if (!live()) return;
+    if (nr) {
+      const next = [], fresh = [];
+      for (let i = 0; i < items.length; i++) {
+        const t = nr.tiles.find(t => Number(t.n) === i + 1), sp = (Array.isArray(t?.split) && !whole ? t.split : []).filter(s => Array.isArray(s?.box) && s.box.length === 4 && s.box.every(v => isFinite(+v)));
+        if (t?.notPin === true && items.length > 1) { URL.revokeObjectURL(items[i].url); continue; }
+        if (sp.length > 1) for (const s of sp) { const it = await make(padBox(snapBox(ph, nr.sh.maps[i](s.box.map(Number))), .05), s); next.push(it); fresh.push(it); }
+        else { if (t) Object.assign(items[i], fields(t)); next.push(items[i]); }
+      }
+      if (next.length) items = next;
+      await all(fresh, search, 2);
+    }
+    await all(items, confirm, 4);
+    step = ''; draw(); window.PinBookDebug.check = items;
+  } catch (err) { if (live()) out.innerHTML = `<p class="warn">${esc(why(err))}</p>`; }
+}
+
+// Catalog lines for the AI when it matches a series list to my pins
 const lineOf = p => [p.id, p.name, p.nameZh, p.series, p.year, p.edition, (p.desc || '').slice(0, 90)].map(x => String(x || '').replace(/[|\n]/g, ' ')).join(' | ');
 function catalogFor(keys) {
   let rows = S.pins;
@@ -1163,73 +1300,6 @@ function catalogFor(keys) {
   rows = rows.map(p => { const h = hay(p); return [p, ks.reduce((a, k) => a + (h.includes(k) ? k.length : 0), 0)]; }).sort((a, b) => b[1] - a[1]).slice(0, 300).map(x => x[0]);
   return rows.map(lineOf).join('\n');
 }
-$('#chkFile').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  const out = $('#chkOut');
-  if (!aiOn()) { out.innerHTML = `<p class="warn">${esc(why(err('no_ds_key')))}</p>`; return; }
-  if (!S.pins.length) { out.innerHTML = `<p class="warn">${L('收藏里还没有 pin，先去「录入」。', 'Your collection is empty. Add some pins first.')}</p>`; return; }
-  out.innerHTML = `<div class="work">${L('第 1 步：识别照片里的 pin…', 'Step 1: finding the pins in the photo…')}</div>`;
-  try {
-    const ph = await readPhoto(f);
-    const found = (await detectPins(ph, 8)).slice(0, 8);
-    const items = [];
-    for (const x of found) { const c = clean(x); items.push({...c, keywords: arr(x.keywords).length ? arr(x.keywords) : c.tags, blob: await cropBlob(ph, x.box)}); }
-    items.forEach(it => it.url = URL.createObjectURL(it.blob));
-    const draw = () => { const step = $('#chkStep')?.outerHTML || ''; out.innerHTML = step + items.map((it, i) => `<div class="det"><img src="${esc(it.url)}" alt=""><div>
-      <b>${esc(nm(it))}</b><br><span class="muted">${esc([it.series, it.year, it.edition].filter(Boolean).join(' · '))}</span>
-      <div style="margin-top:8px">${it.state === 'own' ? `<p class="good">${L('已收藏 ✓ ', 'You own it ✓ ')}${esc(nm(it.match))}（×${esc(it.match.qty || 1)}）</p><p class="muted">${esc(it.note || '')}</p>${it.match.id ? `<button data-open="${esc(it.match.id)}">${L('查看我的这枚', 'View mine')}</button>` : ''}`
-        : it.state === 'maybe' ? `<p class="warn">${L('可能有相似款：', 'Similar pin you own: ')}${esc(nm(it.match))}</p><p class="muted">${esc(it.note || '')}</p><div class="row"><button data-open="${esc(it.match.id)}">${L('对比', 'Compare')}</button><button class="y" data-wish="${i}">${L('加入心愿单', 'Add to wishlist')}</button></div>`
-        : it.state === 'no' ? `<p class="warn">${L('还没有这枚', 'Not in your collection')}</p><p class="muted">${esc(it.note || '')}</p><div class="row"><button class="y" data-wish="${i}">${L('加入心愿单', 'Add to wishlist')}</button><button class="pri" data-take="${i}">${L('换到了，加入收藏', 'Got it! Add to collection')}</button></div>`
-        : `<div class="work">${L('比对中…', 'Comparing…')}</div>`}</div></div></div>`).join(''); };
-    draw();
-    out.onclick = async ev => {
-      const o = ev.target.closest('[data-open]'); if (o) return openPin(o.dataset.open);
-      const w = ev.target.closest('[data-wish]'); if (w) { const it = items[+w.dataset.wish]; await addWish(it); w.disabled = true; return; }
-      const t = ev.target.closest('[data-take]'); if (t) {
-        const it = items[+t.dataset.take]; t.disabled = true;
-        try { const id = await upload(it.blob); const ref = base.collection('pins').doc(); await ref.set({name: it.name, nameZh: it.nameZh, characters: it.characters, series: it.series, year: it.year, edition: it.edition, origin: it.origin, tags: it.tags, desc: it.desc, qty: 1, trade: false, notes: '', img: id, created: Date.now(), confidence: confOf(it), verified: it.verified || null}); toast(L('已加入收藏', 'Added to collection')); it.state = 'own'; it.match = {id: ref.id, name: it.name, nameZh: it.nameZh, qty: 1}; it.note = L('刚刚加入', 'Just added'); draw(); } catch (err) { toast(why(err)); }
-      }
-    };
-    out.insertAdjacentHTML('afterbegin', `<div class="work" id="chkStep">${L('第 2 步：联网核对名称（关键词 + 图片一起搜）…', 'Step 2: checking names on the web (keywords + image)…')}</div>`);
-    { let next = 0, done = 0, fatal = null;
-      const worker = async () => { while (next < items.length && !fatal) { const it = items[next++];
-        try { Object.assign(it, verifyPatch(it, await webVerify(it, it.blob))); } catch (e) { if (['no_ds_key', 'ds_auth', 'ds_balance'].includes(e?.code)) fatal = e; }
-        done++; $('#chkStep') && ($('#chkStep').textContent = L(`第 2 步：联网核对名称 ${done}/${items.length}…`, `Step 2: web check ${done}/${items.length}…`)); draw(); } };
-      await Promise.all([worker(), worker(), worker()]);
-      if (fatal) throw fatal; }
-    $('#chkStep').textContent = L('第 3 步：和你的收藏比对…', 'Step 3: comparing with your collection…');
-    const keys = items.flatMap(it => [...it.keywords, ...it.characters, it.name, it.nameZh, it.series]);
-    const m = await ai(`You are matching Disney trading pins seen in a photo against a collector's catalog.
-Pins seen (index: details):
-${items.map((it, i) => i + ': ' + JSON.stringify({name: it.name, nameZh: it.nameZh, series: it.series, year: it.year, edition: it.edition, desc: it.desc})).join('\n')}
-Catalog lines are "id | name | 中文名 | series | year | edition | description":
-${catalogFor(keys)}
-For each seen pin, list up to 4 catalog ids that could be the SAME pin (same design; a different pin of the same character is not a match), best first, with score 0-1.
-Reply in JSON only: {"results":[{"i":0,"candidates":[{"id":"...","score":0.9}]}]}`);
-    const res = Array.isArray(m?.results) ? m.results : [];
-    for (let i = 0; i < items.length; i++) {
-      $('#chkStep') && ($('#chkStep').textContent = L(`第 4 步：逐枚看图确认 ${i + 1}/${items.length}…`, `Step 4: confirming by image ${i + 1}/${items.length}…`));
-      const it = items[i];
-      const cands = ((res.find(r => Number(r.i) === i) || {}).candidates || []).map(c => ({...c, p: S.pins.find(p => p.id === String(c.id))})).filter(c => c.p && Number(c.score) >= .25).slice(0, 4);
-      if (!cands.length) { it.state = 'no'; it.note = L('收藏里没有找到同款。', 'No matching pin in your collection.'); draw(); continue; }
-      const blobs = [];
-      for (const c of cands) { const b = await getBlob(c.p.img); if (b) blobs.push([c, b]); }
-      if (!blobs.length) { const c = cands[0]; it.match = c.p; it.state = Number(c.score) >= .8 ? 'own' : 'maybe'; it.note = L('按名称比对（无法看图确认）。', 'Matched by name (could not confirm by image).'); draw(); continue; }
-      try {
-        const v = await ai(`Image 1 is a Disney trading pin photographed just now. Images 2 to ${blobs.length + 1} are pins from my collection, with these ids in order: ${JSON.stringify(blobs.map(([c]) => c.p.id))}.
-Is image 1 exactly the same pin as one of them? Same pin means the same design and artwork, not merely the same character; watch for color variants, LE vs open edition, chaser vs regular, different years.
-Reply in JSON only: {"match":"id or null","same":true,"score":0.0,"note":"${L('一句中文说明差别或相同之处', 'one short English sentence on what differs or matches')}"}`, {images: [it.blob, ...blobs.map(x => x[1])]});
-        const hit = S.pins.find(p => p.id === String(v?.match));
-        if (hit && v.same) { it.state = 'own'; it.match = hit; }
-        else if (hit) { it.state = 'maybe'; it.match = hit; }
-        else { it.state = 'no'; }
-        it.note = String(v?.note || '');
-      } catch (err) { it.state = 'maybe'; it.match = cands[0].p; it.note = L('看图确认失败：', 'Image check failed: ') + why(err); }
-      draw();
-    }
-    $('#chkStep')?.remove();
-  } catch (err) { out.innerHTML = `<p class="warn">${esc(why(err))}</p>`; }
-});
 
 /* ---------- wishlist ---------- */
 async function addWish(it) {
