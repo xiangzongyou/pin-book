@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>发给 Claude · Pin Book</title>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#1d3557">
+<style>
+  :root { --bg:#f6f4ef; --fg:#1f2430; --mut:#6b7280; --acc:#1d3557; --ok:#2f7d4f; --bad:#b42318; --card:#fff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  main { max-width: 560px; margin: 0 auto; padding: 20px 16px calc(32px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 22px; margin: 4px 0 4px; }
+  p.sub { color: var(--mut); margin: 0 0 18px; font-size: 14px; }
+  .pick { display: block; width: 100%; padding: 22px 16px; border: 2px dashed #b8b2a6; border-radius: 14px; background: var(--card); text-align: center; font-size: 17px; font-weight: 600; color: var(--acc); cursor: pointer; }
+  .pick small { display: block; font-weight: 400; color: var(--mut); font-size: 13px; margin-top: 4px; }
+  input[type=file] { display: none; }
+  textarea { width: 100%; margin-top: 14px; min-height: 64px; padding: 10px 12px; border: 1px solid #d6d1c6; border-radius: 10px; font: inherit; background: var(--card); resize: vertical; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+  .tile { position: relative; aspect-ratio: 3/4; border-radius: 10px; overflow: hidden; background: #e7e3da; }
+  .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tile .st { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: 12px; color: #fff; background: rgba(0,0,0,.55); }
+  .tile.ok .st { background: rgba(47,125,79,.9); }
+  .tile.bad .st { background: rgba(180,35,24,.9); }
+  .tile button.rm { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border: 0; border-radius: 13px; background: rgba(0,0,0,.6); color: #fff; font-size: 15px; line-height: 26px; padding: 0; }
+  .send { width: 100%; margin-top: 16px; padding: 15px; border: 0; border-radius: 12px; background: var(--acc); color: #fff; font-size: 17px; font-weight: 600; }
+  .send:disabled { opacity: .45; }
+  .msg { margin-top: 12px; font-size: 14px; color: var(--mut); min-height: 20px; }
+  .msg.bad { color: var(--bad); }
+  .msg.ok { color: var(--ok); }
+  a.back { color: var(--acc); font-size: 14px; text-decoration: none; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="./">← 返回 Pin Book</a>
+  <h1>发给 Claude</h1>
+  <p class="sub">选好照片点「上传」，照片会存进你的私有数据仓库的 inbox 文件夹。Claude 来框选、识别、核对后再录入收藏，这里不调用 AI。</p>
+
+  <label class="pick" for="files">📷 选择或拍摄照片<small>可以一次选多张</small></label>
+  <input id="files" type="file" accept="image/*" multiple>
+
+  <textarea id="note" placeholder="备注（可选）：比如「这批是 EPCOT 节日款」「第 3 张左上角那个不要」"></textarea>
+
+  <div class="grid" id="grid"></div>
+  <button class="send" id="send" disabled>上传</button>
+  <div class="msg" id="msg"></div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+let CFG = {};
+try { CFG = Object.assign({owner: 'xiangzongyou', repo: 'pin-book-data'}, JSON.parse(localStorage.getItem('pinbook-cfg') || '{}')); } catch {}
+const items = [];   // {file, url, el, done}
+const say = (t, cls = '') => { const m = $('#msg'); m.textContent = t; m.className = 'msg ' + cls; };
+
+if (!CFG.ghToken) say('这台设备的 Pin Book 还没设置 GitHub token。请先在 Pin Book 的设置里填好，再回到这个页面。', 'bad');
+
+const refresh = () => { $('#send').disabled = !CFG.ghToken || !items.some(i => !i.done); };
+
+$('#files').addEventListener('change', e => {
+  for (const file of e.target.files) {
+    const it = {file, url: URL.createObjectURL(file), done: false};
+    const el = document.createElement('div'); el.className = 'tile';
+    el.innerHTML = '<img alt=""><div class="st">待上传</div><button class="rm" aria-label="移除">×</button>';
+    el.querySelector('img').src = it.url;
+    el.querySelector('.rm').onclick = () => { if (it.busy) return; items.splice(items.indexOf(it), 1); el.remove(); refresh(); };
+    it.el = el; items.push(it); $('#grid').appendChild(el);
+  }
+  e.target.value = '';
+  say(''); refresh();
+});
+
+// Resize to at most 2880 px on the long side (same as the board photos Claude already reads), keeping EXIF rotation.
+async function toJpegB64(file) {
+  let src;
+  try { src = await createImageBitmap(file, {imageOrientation: 'from-image'}); }
+  catch { src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
+  const s = Math.min(1, 2880 / Math.max(src.width, src.height));
+  const c = document.createElement('canvas'); c.width = Math.round(src.width * s); c.height = Math.round(src.height * s);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .9));
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+const b64utf8 = s => { const b = new TextEncoder().encode(s); let bin = ''; b.forEach(x => bin += String.fromCharCode(x)); return btoa(bin); };
+
+async function put(path, content, message) {
+  const url = `https://api.github.com/repos/${encodeURIComponent(CFG.owner)}/${encodeURIComponent(CFG.repo)}/contents/${path}`;
+  const r = await fetch(url, {method: 'PUT', headers: {Authorization: 'Bearer ' + CFG.ghToken, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json'},
+    body: JSON.stringify({message, content})});
+  if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'GitHub token 无效或没有权限' : 'GitHub 返回 ' + r.status);
+}
+
+$('#send').addEventListener('click', async () => {
+  const todo = items.filter(i => !i.done);
+  if (!todo.length) return;
+  $('#send').disabled = true;
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const batch = `${day}/${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  let ok = 0, bad = 0;
+  for (let n = 0; n < todo.length; n++) {
+    const it = todo[n], st = it.el.querySelector('.st');
+    it.busy = true; st.textContent = `上传中 ${n + 1}/${todo.length}…`;
+    try {
+      await put(`inbox/${batch}-${pad(n + 1)}.jpg`, await toJpegB64(it.file), `Inbox: photo for Claude (${batch}-${pad(n + 1)})`);
+      it.done = true; ok++; it.el.className = 'tile ok'; st.textContent = '已上传 ✓'; it.el.querySelector('.rm').remove();
+    } catch (e) {
+      bad++; it.el.className = 'tile bad'; st.textContent = '失败，可重试';
+    }
+    it.busy = false;
+  }
+  const note = $('#note').value.trim();
+  if (ok && note) {
+    try { await put(`inbox/${batch}-note.txt`, b64utf8(note), `Inbox: note for Claude (${batch})`); $('#note').value = ''; } catch {}
+  }
+  say(bad ? `${ok} 张已上传，${bad} 张失败，再点「上传」重试失败的。` : `${ok} 张已上传。在对话里跟 Claude 说一声「inbox 有新照片」就行。`, bad ? 'bad' : 'ok');
+  refresh();
+});
+</script>
+</body>
+</html>
